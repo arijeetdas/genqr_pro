@@ -46,3 +46,27 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Signing secrets & certificates
+**/key.properties
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pem
+**/*.cer
+**/*.mobileprovision
+.env
+.env.*
+!.env.example
+
+# Release & build outputs
+/dist/
+*.apk
+*.aab
+*.ipa
+
+# OS / miscellaneous generated files
+.flutter-plugins
+coverage/
+Thumbs.db
+Desktop.ini

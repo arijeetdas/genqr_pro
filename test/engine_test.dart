@@ -1,0 +1,591 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:genqr_pro/engine/image_sampler.dart';
+import 'package:genqr_pro/engine/qr_art_painter.dart';
+import 'package:genqr_pro/engine/qr_exporter.dart';
+import 'package:genqr_pro/engine/qr_matrix_service.dart';
+import 'package:genqr_pro/models/qr_design_config.dart';
+import 'package:zxing2/qrcode.dart';
+
+/// Decodes a PNG with the pure-Dart ZXing port (dev dependency only).
+Future<String?> decodeQrPng(Uint8List png) async {
+  final codec = await ui.instantiateImageCodec(png);
+  final frame = await codec.getNextFrame();
+  final image = frame.image;
+  final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+  final w = image.width, h = image.height;
+  final px = Int32List(w * h);
+  for (var i = 0; i < w * h; i++) {
+    final a = data[i * 4 + 3] / 255;
+    int ch(int v) => (v * a + 255 * (1 - a)).round();
+    px[i] = (0xFF << 24) | (ch(data[i * 4]) << 16) | (ch(data[i * 4 + 1]) << 8) | ch(data[i * 4 + 2]);
+  }
+  try {
+    final result = QRCodeReader().decode(
+      BinaryBitmap(HybridBinarizer(RGBLuminanceSource(w, h, px))),
+      hints: DecodeHints()..put(DecodeHintType.tryHarder),
+    );
+    return result.text;
+  } on ReaderException {
+    return null;
+  }
+}
+
+/// A colourful synthetic "photo" (gradient sky, sun, hills) as PNG bytes.
+Future<Uint8List> syntheticPhoto({int size = 400}) async {
+  final rec = ui.PictureRecorder();
+  final canvas = ui.Canvas(rec);
+  final s = size.toDouble();
+  canvas.drawRect(
+    ui.Rect.fromLTWH(0, 0, s, s),
+    ui.Paint()
+      ..shader = ui.Gradient.linear(
+        ui.Offset.zero,
+        ui.Offset(0, s),
+        const [ui.Color(0xFF3A7BD5), ui.Color(0xFFFFD6A5)],
+      ),
+  );
+  canvas.drawCircle(ui.Offset(s * 0.7, s * 0.3), s * 0.15, ui.Paint()..color = const ui.Color(0xFFFF6B6B));
+  canvas.drawOval(
+    ui.Rect.fromLTWH(-s * 0.2, s * 0.6, s * 1.4, s * 0.8),
+    ui.Paint()..color = const ui.Color(0xFF2E7D32),
+  );
+  final img = await rec.endRecording().toImage(size, size);
+  final png = await img.toByteData(format: ui.ImageByteFormat.png);
+  return png!.buffer.asUint8List();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('QrMatrixService', () {
+    test('alignment positions follow the QR spec table', () {
+      expect(QrMatrixService.alignmentPositions(1), isEmpty);
+      expect(QrMatrixService.alignmentPositions(2), [6, 18]);
+      expect(QrMatrixService.alignmentPositions(7), [6, 22, 38]);
+      expect(QrMatrixService.alignmentPositions(32), [6, 34, 60, 86, 112, 138]);
+      expect(QrMatrixService.alignmentPositions(40), [6, 30, 58, 86, 114, 142, 170]);
+    });
+
+    test('zones are annotated', () {
+      final m = QrMatrixService.encode('https://example.com/a/longer/path?q=1', QrEcc.high);
+      expect(m.size, m.version * 4 + 17);
+      expect(m.zone(0, 0), QrZone.finder);
+      expect(m.zone(7, 7), QrZone.separator);
+      expect(m.zone(6, 10), QrZone.timing);
+      expect(m.zone(8, 2), QrZone.format);
+      expect(m.isDark(0, 0), isTrue);
+      expect(m.isDark(1, 1), isFalse);
+      // Dark module next to the bottom-left finder.
+      expect(m.isDark(m.size - 8, 8), isTrue);
+      final (ar, ac) = m.alignmentCenters.last;
+      expect(m.zone(ar, ac), QrZone.alignment);
+      expect(m.isDark(ar, ac), isTrue);
+    });
+
+    test('too much data reports a friendly error', () {
+      expect(
+        () => QrMatrixService.encode('x' * 4000, QrEcc.high),
+        throwsA(isA<QrEncodeException>()),
+      );
+    });
+  });
+
+  group('QrContent', () {
+    test('wifi escapes special characters', () {
+      const c = QrContent(
+        type: QrContentType.wifi,
+        wifiSsid: 'My;Net',
+        wifiPassword: r'p:a\ss',
+        wifiHidden: true,
+      );
+      expect(c.encode(), r'WIFI:T:WPA;S:My\;Net;P:p\:a\\ss;H:true;;');
+    });
+
+    test('url gets a scheme, email and sms formats', () {
+      expect(const QrContent(url: 'example.com').encode(), 'https://example.com');
+      expect(
+        const QrContent(type: QrContentType.email, emailTo: 'a@b.co', emailSubject: 'Hi there').encode(),
+        'mailto:a@b.co?subject=Hi%20there',
+      );
+      expect(
+        const QrContent(type: QrContentType.sms, smsNumber: '+1 (555) 010', smsMessage: 'yo').encode(),
+        'SMSTO:+1555010:yo',
+      );
+      expect(
+        const QrContent(type: QrContentType.phone, phone: '+91 98765 43210').encode(),
+        'tel:+919876543210',
+      );
+      expect(
+        const QrContent(
+          type: QrContentType.phone,
+          phone: '+91 98765 43210',
+          phoneIncludeTel: false,
+        ).encode(),
+        '+919876543210',
+      );
+    });
+
+    test('vcard', () {
+      final v = const QrContent(
+        type: QrContentType.vcard,
+        vcFirstName: 'Ada',
+        vcLastName: 'Lovelace',
+        vcOrg: 'Engines, Ltd',
+      ).encode();
+      expect(v, startsWith('BEGIN:VCARD\r\nVERSION:3.0\r\nN:Lovelace;Ada;;;'));
+      expect(v, contains(r'ORG:Engines\, Ltd'));
+      expect(v, endsWith('END:VCARD'));
+    });
+
+    test('upi formats NPCI URI and omits empty am and tn', () {
+      const openUpi = QrContent(
+        type: QrContentType.upi,
+        upiId: 'shop@upi',
+        upiPayeeName: 'Acme Cafe',
+      );
+      final openUri = Uri.parse(openUpi.encode());
+      expect(openUri.scheme, 'upi');
+      expect(openUri.host, 'pay');
+      expect(openUri.queryParameters['pa'], 'shop@upi');
+      expect(openUri.queryParameters['pn'], 'Acme Cafe');
+      expect(openUri.queryParameters['cu'], 'INR');
+      expect(openUri.queryParameters.containsKey('am'), isFalse);
+      expect(openUri.queryParameters.containsKey('tn'), isFalse);
+
+      const fixedUpi = QrContent(
+        type: QrContentType.upi,
+        upiId: 'shop@upi',
+        upiPayeeName: 'Acme Cafe',
+        upiAmount: '500',
+        upiNote: 'Table 4',
+      );
+      final fixedUri = Uri.parse(fixedUpi.encode());
+      expect(fixedUri.queryParameters['am'], '500');
+      expect(fixedUri.queryParameters['tn'], 'Table 4');
+    });
+  });
+
+  group('QrFill & gating', () {
+    test('gradient colorAt hits the stops at its ends', () {
+      const fill = QrFill(
+        kind: FillKind.linear,
+        colors: [ui.Color(0xFF000000), ui.Color(0xFFFF0000), ui.Color(0xFF0000FF)],
+        angle: 0,
+      );
+      const r = ui.Rect.fromLTWH(0, 0, 100, 100);
+      expect(fill.colorAt(const ui.Offset(0, 50), r), 0xFF000000);
+      expect(fill.colorAt(const ui.Offset(50, 50), r), 0xFFFF0000);
+      expect(fill.colorAt(const ui.Offset(100, 50), r), 0xFF0000FF);
+    });
+
+    test('free tier strips Pro-only values', () {
+      final pro = const QrDesignConfig().copyWith(
+        moduleShape: ModuleShape.liquid,
+        eyeFrameShape: EyeShape.leaf,
+        moduleFill: const QrFill(kind: FillKind.radial, colors: [kInk, ui.Color(0xFF14365A)]),
+        backgroundMode: BackgroundMode.gradient,
+        backgroundFill: const QrFill(
+          kind: FillKind.linear,
+          colors: [kWhite, ui.Color(0xFFD9F3F0)],
+        ),
+        transparentBackground: true,
+        imageMode: ImageMode.photoWeave,
+        exportSize: 4096,
+        exportFormat: ExportFormat.svg,
+      );
+      final free = pro.gatedForFreeTier();
+      expect(free.moduleShape, ModuleShape.square);
+      expect(free.eyeFrameShape, EyeShape.square);
+      expect(free.moduleFill.isGradient, isFalse);
+      expect(free.backgroundMode, BackgroundMode.color);
+      expect(free.backgroundFill.isGradient, isFalse);
+      expect(free.transparentBackground, isFalse);
+      expect(free.imageMode, ImageMode.logo);
+      expect(free.imageZoom, 1.0);
+      expect(free.imageOffsetX, 0.0);
+      expect(free.imageOffsetY, 0.0);
+      expect(free.subjectShape, SubjectShape.off);
+      expect(free.exportSize, 1024);
+      expect(free.exportFormat, ExportFormat.png);
+    });
+
+    test('ECC locks to H with an image or UPI mode', () {
+      const cfg = QrDesignConfig(ecc: QrEcc.low, imageMode: ImageMode.logo);
+      expect(cfg.effectiveEcc(hasImage: true), QrEcc.high);
+      expect(cfg.effectiveEcc(hasImage: false), QrEcc.low);
+      const upiCfg = QrDesignConfig(
+        ecc: QrEcc.low,
+        content: QrContent(type: QrContentType.upi, upiId: 'shop@upi'),
+      );
+      expect(upiCfg.effectiveEcc(hasImage: false), QrEcc.high);
+    });
+
+    test('UPI scan safety enforces higher contrast threshold', () {
+      // #767676 on white has ~4.54:1 contrast: safe for URL, caution (<7:1) for UPI.
+      const midInk = ui.Color(0xFF767676);
+      expect(
+        ScanSafetyReport.evaluate(
+          const QrDesignConfig(moduleFill: QrFill.solid(midInk)),
+          hasImage: false,
+        ).level,
+        SafetyLevel.safe,
+      );
+      expect(
+        ScanSafetyReport.evaluate(
+          const QrDesignConfig(
+            content: QrContent(type: QrContentType.upi, upiId: 'shop@upi'),
+            moduleFill: QrFill.solid(midInk),
+          ),
+          hasImage: false,
+        ).level,
+        SafetyLevel.caution,
+      );
+      // #8F8F8F on white has ~3.26:1 contrast: caution for URL, danger (<4.5:1) for UPI.
+      expect(
+        ScanSafetyReport.evaluate(
+          const QrDesignConfig(
+            content: QrContent(type: QrContentType.upi, upiId: 'shop@upi'),
+            moduleFill: QrFill.solid(ui.Color(0xFF8F8F8F)),
+          ),
+          hasImage: false,
+        ).level,
+        SafetyLevel.danger,
+      );
+    });
+
+    test('scan safety flags low contrast and inversion', () {
+      final low = ScanSafetyReport.evaluate(
+        const QrDesignConfig(moduleFill: QrFill.solid(ui.Color(0xFFBBBBBB))),
+        hasImage: false,
+      );
+      expect(low.level, SafetyLevel.danger);
+      final inverted = ScanSafetyReport.evaluate(
+        const QrDesignConfig(
+          moduleFill: QrFill.solid(kWhite),
+          eyeFrameFill: QrFill.solid(kWhite),
+          eyePupilFill: QrFill.solid(kWhite),
+          backgroundColor: kInk,
+        ),
+        hasImage: false,
+      );
+      expect(inverted.ratio, greaterThan(10));
+      expect(inverted.level, SafetyLevel.danger);
+      expect(
+        ScanSafetyReport.evaluate(const QrDesignConfig(), hasImage: false).level,
+        SafetyLevel.safe,
+      );
+      expect(
+        ScanSafetyReport.evaluate(
+          const QrDesignConfig(
+            backgroundMode: BackgroundMode.image,
+            bgImageOpacity: 0.80,
+          ),
+          hasImage: false,
+        ).level,
+        SafetyLevel.caution,
+      );
+    });
+
+    test('image adjust matrix matches per-pixel apply', () {
+      const adj = ImageAdjust(brightness: 0.2, contrast: 0.3, saturation: 0.5);
+      final m = adj.matrix;
+      const px = 0xFF4080C0;
+      final r = 0x40, g = 0x80, b = 0xC0;
+      final outR = (m[0] * r + m[1] * g + m[2] * b + m[4]).round().clamp(0, 255);
+      expect((adj.apply(px) >> 16) & 0xFF, closeTo(outR, 1));
+    });
+
+    test('QrSourceImage.decode downsizes oversized images via instantiateImageCodecWithSize', () async {
+      final bytes = await syntheticPhoto(size: 800);
+      final decoded = await QrSourceImage.decode(bytes, maxDimension: 256);
+      expect(decoded.width, 256);
+      expect(decoded.height, 256);
+      expect(decoded.rgba.length, 256 * 256 * 4);
+      decoded.dispose();
+    });
+
+    test('QrSourceImage cropRect and sampleGrid respect zoom and pan', () async {
+      final img = await QrSourceImage.decode(await syntheticPhoto(size: 400));
+      final base = img.cropRect();
+      final zoomed = img.cropRect(zoom: 2.0, offsetX: 0.5, offsetY: -0.5);
+      expect(zoomed.width, closeTo(base.width / 2, 0.01));
+      expect(zoomed.center.dx, lessThan(base.center.dx));
+      expect(zoomed.center.dy, greaterThan(base.center.dy));
+      final g1 = img.sampleGrid(9);
+      final g2 = img.sampleGrid(9, zoom: 2.0, offsetX: 0.5, offsetY: -0.5);
+      expect(g2, isNot(equals(g1)));
+      img.dispose();
+    });
+  });
+
+  group('Exports', () {
+    const data = 'https://example.com/genqr';
+
+    test('SVG is well-formed and carries gradients', () async {
+      final cfg = const QrDesignConfig().copyWith(
+        moduleShape: ModuleShape.liquid,
+        eyeFrameShape: EyeShape.doubleInk,
+        moduleFill: const QrFill(kind: FillKind.linear, colors: [kInk, ui.Color(0xFF14365A)]),
+      );
+      final m = QrMatrixService.encode(data, QrEcc.medium);
+      final svg = await QrExporter.buildSvg(config: cfg, matrix: m, size: 1024);
+      expect(svg, startsWith('<?xml'));
+      expect(svg, contains('viewBox="0 0 1024 1024"'));
+      expect(svg, contains('<linearGradient'));
+      expect(svg, contains('fill-rule="evenodd"'));
+      expect(svg.trim(), endsWith('</svg>'));
+      expect(svg, isNot(contains('NaN')));
+    });
+
+    test('PNG renders at the exact requested size', () async {
+      final m = QrMatrixService.encode(data, QrEcc.medium);
+      final png = await QrExporter.renderPng(config: const QrDesignConfig(), matrix: m, size: 2048);
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      expect(frame.image.width, 2048);
+      expect(frame.image.height, 2048);
+    });
+
+    test('UPI Payment Card / Standee Label renders cleanly in PNG and SVG and decodes', () async {
+      const cfg = QrDesignConfig(
+        content: QrContent(
+          type: QrContentType.upi,
+          upiId: 'merchant@upi',
+          upiPayeeName: 'Acme Coffee',
+          upiAmount: '500',
+        ),
+        upiStandeeLabel: true,
+      );
+      final encoded = cfg.content.encode();
+      final m = QrMatrixService.encode(encoded, cfg.effectiveEcc(hasImage: false));
+      final png = await QrExporter.renderPng(config: cfg, matrix: m, size: 600);
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      expect(frame.image.width, 600);
+      expect(frame.image.height, greaterThan(600));
+      expect(await decodeQrPng(png), encoded);
+
+      final svg = await QrExporter.buildSvg(config: cfg, matrix: m, size: 600);
+      expect(svg, contains('Acme Coffee'));
+      expect(svg, contains('merchant@upi'));
+      expect(svg, contains('PAY ₹500'));
+    });
+
+    test('Stamp frame cuts transparent edge perforations and stays scannable', () async {
+      const cfg = QrDesignConfig(frameStyle: QrFrameStyle.stamp);
+      final m = QrMatrixService.encode(data, QrEcc.medium);
+      final png = await QrExporter.renderPng(config: cfg, matrix: m, size: 512);
+      expect(await decodeQrPng(png), data);
+
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      final rgba = (await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba))!
+          .buffer
+          .asUint8List();
+      // Top-left pixel (0,0) is opaque corner tab; notch midpoints along top row have alpha == 0.
+      expect(rgba[3], 255);
+      var transparentTopEdgePixels = 0;
+      for (var x = 0; x < 512; x++) {
+        if (rgba[(2 * 512 + x) * 4 + 3] == 0) transparentTopEdgePixels++;
+      }
+      expect(transparentTopEdgePixels, greaterThan(20));
+
+      final svg = await QrExporter.buildSvg(config: cfg, matrix: m, size: 512);
+      expect(svg, contains('clipPath id="stampClip"'));
+      expect(svg, isNot(contains('NaN')));
+    });
+
+    test('Wi-Fi SSID label renders in PNG and SVG and decodes', () async {
+      const cfg = QrDesignConfig(
+        content: QrContent(
+          type: QrContentType.wifi,
+          wifiSsid: 'Studio Guest',
+          wifiPassword: 'secret',
+        ),
+        wifiLabel: true,
+      );
+      final encoded = cfg.content.encode();
+      final m = QrMatrixService.encode(encoded, QrEcc.medium);
+      final png = await QrExporter.renderPng(config: cfg, matrix: m, size: 600);
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      expect(frame.image.width, 600);
+      expect(frame.image.height, greaterThan(600));
+      expect(await decodeQrPng(png), encoded);
+
+      final svg = await QrExporter.buildSvg(config: cfg, matrix: m, size: 600);
+      expect(svg, contains('Studio Guest'));
+      expect(svg, contains('SCAN TO JOIN WI-FI'));
+    });
+
+    test('Background gradient and background image export cleanly and scan', () async {
+      const gradCfg = QrDesignConfig(
+        backgroundMode: BackgroundMode.gradient,
+        backgroundFill: QrFill(
+          kind: FillKind.linear,
+          colors: [kWhite, ui.Color(0xFFD9F3F0)],
+          angle: 45,
+        ),
+      );
+      final m = QrMatrixService.encode(data, QrEcc.medium);
+      final gradPng = await QrExporter.renderPng(config: gradCfg, matrix: m, size: 512);
+      expect(await decodeQrPng(gradPng), data);
+      final gradSvg = await QrExporter.buildSvg(config: gradCfg, matrix: m, size: 512);
+      expect(gradSvg, contains('<linearGradient'));
+
+      final bgImg = await QrSourceImage.decode(await syntheticPhoto(size: 300));
+      const imgCfg = QrDesignConfig(
+        backgroundMode: BackgroundMode.image,
+        bgImageOpacity: 0.30,
+      );
+      final imgPng = await QrExporter.renderPng(
+        config: imgCfg,
+        matrix: m,
+        bgImage: bgImg,
+        size: 512,
+      );
+      expect(await decodeQrPng(imgPng), data);
+      final imgSvg = await QrExporter.buildSvg(
+        config: imgCfg,
+        matrix: m,
+        bgImage: bgImg,
+        size: 512,
+      );
+      expect(imgSvg, contains('<image'));
+      bgImg.dispose();
+    });
+
+    for (final frame in [QrFrameStyle.rounded, QrFrameStyle.ticket, QrFrameStyle.sketch]) {
+      test('Frame style ${frame.name} exports cleanly in PNG and SVG and decodes', () async {
+        final cfg = QrDesignConfig(frameStyle: frame);
+        final m = QrMatrixService.encode(data, QrEcc.medium);
+        final png = await QrExporter.renderPng(config: cfg, matrix: m, size: 512);
+        expect(await decodeQrPng(png), data);
+        final svg = await QrExporter.buildSvg(config: cfg, matrix: m, size: 512);
+        expect(svg, contains('clipPath id="${frame.name}Clip"'));
+        expect(svg, isNot(contains('NaN')));
+      });
+    }
+  });
+
+  group('Scannability of every style (decoded with ZXing)', () {
+    const data = 'https://example.com/genqr-pro?ref=test';
+
+    Future<void> expectScans(QrDesignConfig cfg, {QrSourceImage? image, int size = 600}) async {
+      final ecc = cfg.effectiveEcc(hasImage: image != null);
+      final m = QrMatrixService.encode(data, ecc);
+      final png = await QrExporter.renderPng(config: cfg, matrix: m, image: image, size: size);
+      expect(await decodeQrPng(png), data);
+    }
+
+    for (final shape in ModuleShape.values) {
+      test('module shape ${shape.name}', () => expectScans(QrDesignConfig(moduleShape: shape)));
+    }
+    for (final eye in EyeShape.values) {
+      test(
+        'eye ${eye.name}',
+        () => expectScans(QrDesignConfig(eyeFrameShape: eye, eyePupilShape: eye)),
+      );
+    }
+
+    test('multi-stop gradients', () {
+      return expectScans(
+        const QrDesignConfig(
+          moduleShape: ModuleShape.rounded,
+          moduleFill: QrFill(
+            kind: FillKind.linear,
+            colors: [ui.Color(0xFF2D1E5F), ui.Color(0xFF5B2A86), kInk],
+            angle: 135,
+          ),
+          eyeFrameFill: QrFill(kind: FillKind.radial, colors: [ui.Color(0xFF6E1A36), kInk]),
+          backgroundColor: ui.Color(0xFFFFFBEA),
+        ),
+      );
+    });
+
+    test('every preset', () async {
+      for (final p in QrPreset.all) {
+        await expectScans(p.apply(const QrDesignConfig(), hasImage: false));
+      }
+    });
+
+    test('30% centre logo with border', () async {
+      final img = await QrSourceImage.decode(await syntheticPhoto());
+      await expectScans(
+        const QrDesignConfig(
+          imageMode: ImageMode.logo,
+          logoScale: 0.30,
+          logoMask: LogoMask.circle,
+          logoBorder: true,
+        ),
+        image: img,
+      );
+    });
+
+    test('photo-weave (pixels) builds 3x3 sub-modules and scans', () async {
+      final img = await QrSourceImage.decode(await syntheticPhoto());
+      const cfg = QrDesignConfig(imageMode: ImageMode.photoWeave, matrixStrength: 0.55);
+      final m = QrMatrixService.encode(data, QrEcc.high);
+      final r = QrArtRenderer(config: cfg, matrix: m, image: img);
+      final batch = r.buildWeave(r.layout(600));
+      expect(batch.count, greaterThan(m.size * m.size * 4));
+      await expectScans(cfg, image: img, size: 900);
+    });
+
+    test('photo-weave (halftone dots) scans', () async {
+      final img = await QrSourceImage.decode(await syntheticPhoto());
+      await expectScans(
+        const QrDesignConfig(
+          imageMode: ImageMode.photoWeave,
+          moduleShape: ModuleShape.halftone,
+          matrixStrength: 0.6,
+          halftoneIntensity: 0.7,
+        ),
+        image: img,
+        size: 900,
+      );
+    });
+
+    test('photo-weave with Ellipse Subject & Scan protection scans', () async {
+      final img = await QrSourceImage.decode(await syntheticPhoto());
+      await expectScans(
+        const QrDesignConfig(
+          imageMode: ImageMode.photoWeave,
+          imageZoom: 1.4,
+          imageOffsetX: 0.15,
+          imageOffsetY: -0.1,
+          subjectShape: SubjectShape.ellipse,
+          subjectWidth: 0.58,
+          subjectHeight: 0.80,
+          subjectSoftEdge: 0.35,
+          subjectDots: 0.40,
+          backgroundDots: 1.0,
+          scanProtection: 0.50,
+          matrixStrength: 0.55,
+        ),
+        image: img,
+        size: 900,
+      );
+    });
+
+    test('photo-weave with Rectangle Subject scans', () async {
+      final img = await QrSourceImage.decode(await syntheticPhoto());
+      await expectScans(
+        const QrDesignConfig(
+          imageMode: ImageMode.photoWeave,
+          moduleShape: ModuleShape.halftone,
+          subjectShape: SubjectShape.rectangle,
+          subjectDots: 0.40,
+          backgroundDots: 1.0,
+          scanProtection: 0.50,
+          matrixStrength: 0.60,
+        ),
+        image: img,
+        size: 900,
+      );
+    });
+  });
+}

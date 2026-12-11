@@ -76,7 +76,7 @@ class QrSourceImage {
 
   static int _nextId = 1;
 
-  final Map<int, Uint32List> _gridCache = {};
+  final Map<(int, double, double, double), Uint32List> _gridCache = {};
   Uint8List? _png;
 
   /// Decodes [bytes] (PNG/JPEG/WebP/GIF…) and downsizes it so the longest
@@ -86,17 +86,24 @@ class QrSourceImage {
     int maxDimension = 1024,
   }) async {
     final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-    final descriptor = await ui.ImageDescriptor.encoded(buffer);
-    final w = descriptor.width, h = descriptor.height;
-    final scale = math.min(1.0, maxDimension / math.max(w, h));
-    final codec = await descriptor.instantiateCodec(
-      targetWidth: math.max(1, (w * scale).round()),
-      targetHeight: math.max(1, (h * scale).round()),
+    // Use instantiateImageCodecWithSize instead of ImageDescriptor.width/height,
+    // which throw UnsupportedError on Flutter Web.
+    final codec = await ui.instantiateImageCodecWithSize(
+      buffer,
+      getTargetSize: (w, h) {
+        final longest = math.max(w, h);
+        if (longest <= maxDimension) {
+          return ui.TargetImageSize(width: w, height: h);
+        }
+        final scale = maxDimension / longest;
+        return ui.TargetImageSize(
+          width: math.max(1, (w * scale).round()),
+          height: math.max(1, (h * scale).round()),
+        );
+      },
     );
     final frame = await codec.getNextFrame();
     codec.dispose();
-    descriptor.dispose();
-    buffer.dispose();
     final image = frame.image;
     final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
     if (data == null) {
@@ -113,18 +120,31 @@ class QrSourceImage {
   }
 
   /// Centred square crop in source pixel coordinates ("cover" fit).
-  ui.Rect get squareCrop {
-    final side = math.min(width, height).toDouble();
-    return ui.Rect.fromLTWH((width - side) / 2, (height - side) / 2, side, side);
+  ui.Rect get squareCrop => cropRect();
+
+  /// Square crop in source pixel coordinates adjusted by [zoom] (`0.5..3.0`)
+  /// and pan offsets [offsetX] / [offsetY] (`-1..1`).
+  ui.Rect cropRect({double zoom = 1.0, double offsetX = 0.0, double offsetY = 0.0}) {
+    final base = math.min(width, height).toDouble();
+    final side = base / zoom.clamp(0.25, 4.0);
+    final cx = width / 2.0 - offsetX * side * 0.5;
+    final cy = height / 2.0 - offsetY * side * 0.5;
+    return ui.Rect.fromCenter(center: ui.Offset(cx, cy), width: side, height: side);
   }
 
   /// Box-averaged opaque ARGB colours for a [grid] x [grid] division of the
-  /// centred square crop (transparent pixels are composited over white).
-  Uint32List sampleGrid(int grid) {
-    final cached = _gridCache[grid];
+  /// cropped source area (transparent or out-of-bounds pixels composite over white).
+  Uint32List sampleGrid(
+    int grid, {
+    double zoom = 1.0,
+    double offsetX = 0.0,
+    double offsetY = 0.0,
+  }) {
+    final key = (grid, zoom, offsetX, offsetY);
+    final cached = _gridCache[key];
     if (cached != null) return cached;
     final out = Uint32List(grid * grid);
-    final crop = squareCrop;
+    final crop = cropRect(zoom: zoom, offsetX: offsetX, offsetY: offsetY);
     final cell = crop.width / grid;
     // At most 3x3 taps per cell keeps this fast even for version-40 codes.
     final taps = math.max(1, math.min(3, cell.floor()));
@@ -132,13 +152,15 @@ class QrSourceImage {
       for (var gx = 0; gx < grid; gx++) {
         var r = 0.0, g = 0.0, b = 0.0;
         for (var ty = 0; ty < taps; ty++) {
-          final py = (crop.top + (gy + (ty + 0.5) / taps) * cell)
-              .floor()
-              .clamp(0, height - 1);
+          final py = (crop.top + (gy + (ty + 0.5) / taps) * cell).floor();
           for (var tx = 0; tx < taps; tx++) {
-            final px = (crop.left + (gx + (tx + 0.5) / taps) * cell)
-                .floor()
-                .clamp(0, width - 1);
+            final px = (crop.left + (gx + (tx + 0.5) / taps) * cell).floor();
+            if (px < 0 || px >= width || py < 0 || py >= height) {
+              r += 255;
+              g += 255;
+              b += 255;
+              continue;
+            }
             final i = (py * width + px) * 4;
             final a = rgba[i + 3] / 255.0;
             r += rgba[i] * a + 255 * (1 - a);
@@ -154,7 +176,7 @@ class QrSourceImage {
       }
     }
     if (_gridCache.length > 6) _gridCache.clear();
-    _gridCache[grid] = out;
+    _gridCache[key] = out;
     return out;
   }
 

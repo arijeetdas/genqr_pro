@@ -167,20 +167,24 @@ class SketchPaperPainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), major);
     }
 
-    final dot = Paint()..color = SketchColors.gridDot;
-    final points = <Offset>[];
-    for (var y = g; y < size.height; y += g) {
-      for (var x = g; x < size.width; x += g) {
-        points.add(Offset(x, y));
+    final dot = Paint()
+      ..color = SketchColors.gridDot
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    final cols = ((size.width - g) / g).floor().clamp(0, 500);
+    final rows = ((size.height - g) / g).floor().clamp(0, 500);
+    if (cols > 0 && rows > 0) {
+      final raw = Float32List(cols * rows * 2);
+      var idx = 0;
+      for (var r = 1; r <= rows; r++) {
+        final y = r * g;
+        for (var c = 1; c <= cols; c++) {
+          raw[idx++] = c * g;
+          raw[idx++] = y;
+        }
       }
+      canvas.drawRawPoints(PointMode.points, raw, dot);
     }
-    canvas.drawRawPoints(
-      PointMode.points,
-      Float32List.fromList([for (final p in points) ...[p.dx, p.dy]]),
-      dot
-        ..strokeWidth = 1.6
-        ..strokeCap = StrokeCap.round,
-    );
 
     if (showMargin && size.width > 520) {
       final margin = Paint()

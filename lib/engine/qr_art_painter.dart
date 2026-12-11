@@ -193,20 +193,143 @@ class WeaveBatch {
 // ===========================================================================
 
 class QrArtRenderer {
-  QrArtRenderer({required this.config, required this.matrix, this.image}) {
+  QrArtRenderer({required this.config, required this.matrix, this.image, this.bgImage}) {
     _cut = _computeCutout();
   }
 
   final QrDesignConfig config;
   final QrMatrix matrix;
   final QrSourceImage? image;
+  final QrSourceImage? bgImage;
 
   late final Uint8List? _cut;
 
   bool get showLogo => image != null && config.imageMode == ImageMode.logo;
   bool get showWeave => image != null && config.imageMode == ImageMode.photoWeave;
+  bool get showBgImage =>
+      !config.transparentBackground &&
+      config.backgroundMode == BackgroundMode.image &&
+      bgImage != null;
 
-  QrLayout layout(double size) => QrLayout(size, matrix.size, config.quietZone);
+  static const double standeeExtraFraction = 0.24;
+
+  /// Label card data shown beneath the QR frame when enabled for UPI or Wi-Fi.
+  ({String title, String? subtitle, String caption, String? badge})? get footerCard {
+    final q = config.content;
+    if (q.type == QrContentType.upi && config.upiStandeeLabel) {
+      final payee = q.upiPayeeName.trim().isNotEmpty ? q.upiPayeeName.trim() : 'UPI Payment';
+      final pa = q.upiId.trim();
+      final am = q.normalizedUpiAmount;
+      return (
+        title: payee,
+        subtitle: pa.isNotEmpty ? pa : null,
+        caption: 'SCAN & PAY WITH ANY UPI APP',
+        badge: am.isNotEmpty ? 'PAY ₹$am' : null,
+      );
+    }
+    if (q.type == QrContentType.wifi && config.wifiLabel) {
+      final ssid = q.wifiSsid.trim().isNotEmpty ? q.wifiSsid.trim() : 'Wi-Fi Network';
+      return (
+        title: ssid,
+        subtitle: 'WI-FI · ${q.wifiSecurity.label}',
+        caption: 'SCAN TO JOIN WI-FI',
+        badge: null,
+      );
+    }
+    return null;
+  }
+
+  static bool hasFooterCard(QrDesignConfig cfg) =>
+      (cfg.content.type == QrContentType.upi && cfg.upiStandeeLabel) ||
+      (cfg.content.type == QrContentType.wifi && cfg.wifiLabel);
+
+  bool get showStandee => footerCard != null;
+
+  static double aspectRatioFor(QrDesignConfig cfg) =>
+      hasFooterCard(cfg) ? 1.0 / (1.0 + standeeExtraFraction) : 1.0;
+
+  double totalHeight(double width) =>
+      showStandee ? width * (1.0 + standeeExtraFraction) : width;
+
+  int exportHeight(int width) => totalHeight(width.toDouble()).round();
+
+  double sketchShadowOffset(double width) =>
+      config.frameStyle == QrFrameStyle.sketch ? width * 0.025 : 0.0;
+
+  double cardWidth(double width) => width - sketchShadowOffset(width);
+
+  double cardHeight(double width) => totalHeight(width) - sketchShadowOffset(width);
+
+  /// Builds the outer card silhouette for `0..w × 0..h` for the active [QrFrameStyle].
+  void buildFramePath(ShapeSink s, double w, double h) {
+    switch (config.frameStyle) {
+      case QrFrameStyle.card:
+        Shapes.rect(s, 0, 0, w, h);
+      case QrFrameStyle.rounded:
+        Shapes.rrectAll(s, Rect.fromLTWH(0, 0, w, h), w * 0.065);
+      case QrFrameStyle.stamp:
+        buildStampPath(s, w, h);
+      case QrFrameStyle.ticket:
+        final r = w * 0.055;
+        s
+          ..moveTo(r, 0)
+          ..lineTo(w - r, 0)
+          ..arcTo(w, r, r, clockwise: false)
+          ..lineTo(w, h - r)
+          ..arcTo(w - r, h, r, clockwise: false)
+          ..lineTo(r, h)
+          ..arcTo(0, h - r, r, clockwise: false)
+          ..lineTo(0, r)
+          ..arcTo(r, 0, r, clockwise: false)
+          ..close();
+      case QrFrameStyle.sketch:
+        Shapes.rrectAll(s, Rect.fromLTWH(0, 0, w, h), w * 0.035);
+    }
+  }
+
+  /// Builds a postage-stamp silhouette with symmetrical semicircular notches
+  /// cut along all four edges of `0..w × 0..h`.
+  void buildStampPath(ShapeSink s, double w, double h) {
+    final pitch = math.max(w / 22.0, layout(w).m * 0.9);
+    final nx = math.max(10, (w / pitch).round());
+    final dx = w / nx;
+    final ny = math.max(10, (h / dx).round());
+    final dy = h / ny;
+
+    final rx = dx * 0.34;
+    final lx = (dx - 2 * rx) * 0.5;
+    final ry = dy * 0.34;
+    final ly = (dy - 2 * ry) * 0.5;
+
+    s.moveTo(0, 0);
+    for (var i = 0; i < nx; i++) {
+      final x0 = i * dx;
+      s.lineTo(x0 + lx, 0);
+      s.arcTo(x0 + lx + 2 * rx, 0, rx, clockwise: false);
+      s.lineTo(x0 + dx, 0);
+    }
+    for (var i = 0; i < ny; i++) {
+      final y0 = i * dy;
+      s.lineTo(w, y0 + ly);
+      s.arcTo(w, y0 + ly + 2 * ry, ry, clockwise: false);
+      s.lineTo(w, y0 + dy);
+    }
+    for (var i = nx - 1; i >= 0; i--) {
+      final x1 = (i + 1) * dx;
+      s.lineTo(x1 - lx, h);
+      s.arcTo(x1 - lx - 2 * rx, h, rx, clockwise: false);
+      s.lineTo(x1 - dx, h);
+    }
+    for (var i = ny - 1; i >= 0; i--) {
+      final y1 = (i + 1) * dy;
+      s.lineTo(0, y1 - ly);
+      s.arcTo(0, y1 - ly - 2 * ry, ry, clockwise: false);
+      s.lineTo(0, y1 - dy);
+    }
+    s.close();
+  }
+
+  QrLayout layout(double size) => QrLayout(cardWidth(size), matrix.size, config.quietZone);
 
   // ---------------------------------------------------------------- logo ---
 
@@ -249,6 +372,19 @@ class QrArtRenderer {
       l.origin + r.top * l.m,
       r.width * l.m,
       r.height * l.m,
+    );
+  }
+
+  /// Subject outline bounds in canvas coordinates for [l], or null if off.
+  Rect? subjectRect(QrLayout l) {
+    if (!showWeave || config.subjectShape == SubjectShape.off) return null;
+    final mr = l.matrixRect;
+    final cx = mr.left + (0.5 + config.subjectX) * mr.width;
+    final cy = mr.top + (0.5 + config.subjectY) * mr.height;
+    return Rect.fromCenter(
+      center: Offset(cx, cy),
+      width: config.subjectWidth * mr.width,
+      height: config.subjectHeight * mr.height,
     );
   }
 
@@ -320,10 +456,10 @@ class QrArtRenderer {
     final t = isInk(r - 1, c), b = isInk(r + 1, c);
     final lf = isInk(r, c - 1), rt = isInk(r, c + 1);
     final f = m * 0.28;
-    if (t && lf) Shapes.fillet(s, x, y, 1, 1, f);
-    if (t && rt) Shapes.fillet(s, x + m, y, -1, 1, f);
-    if (b && rt) Shapes.fillet(s, x + m, y + m, -1, -1, f);
-    if (b && lf) Shapes.fillet(s, x, y + m, 1, -1, f);
+    if (t && lf && isInk(r - 1, c - 1)) Shapes.fillet(s, x, y, 1, 1, f);
+    if (t && rt && isInk(r - 1, c + 1)) Shapes.fillet(s, x + m, y, -1, 1, f);
+    if (b && rt && isInk(r + 1, c + 1)) Shapes.fillet(s, x + m, y + m, -1, -1, f);
+    if (b && lf && isInk(r + 1, c - 1)) Shapes.fillet(s, x, y + m, 1, -1, f);
   }
 
   // ---------------------------------------------------------------- eyes ---
@@ -352,11 +488,12 @@ class QrArtRenderer {
         Shapes.leaf(s, o, m * 3.2, mainDiagonal: index == 0);
         Shapes.leaf(s, inner, m * 2.2, mainDiagonal: index == 0);
       case EyeShape.doubleInk:
-        const line = 0.42;
-        Shapes.rrectAll(s, o, m * 0.55);
-        Shapes.rrectAll(s, o.deflate(m * line), m * 0.35);
-        Shapes.rrectAll(s, o.deflate(m * (1 - line)), m * 0.3);
-        Shapes.rrectAll(s, inner, m * 0.15);
+        // Solid 1-module ring keeps the 1:1:3:1:1 finder ratio intact; the
+        // second "ink pass" is a hairline echo drawn in the white separator.
+        Shapes.rrectAll(s, o.inflate(m * 0.44), m * 0.75);
+        Shapes.rrectAll(s, o.inflate(m * 0.30), m * 0.65);
+        Shapes.rrectAll(s, o, m * 0.5);
+        Shapes.rrectAll(s, inner, m * 0.2);
     }
   }
 
@@ -391,7 +528,12 @@ class QrArtRenderer {
     final img = image!;
     final n = matrix.size;
     final grid = n * 3;
-    final samples = img.sampleGrid(grid);
+    final samples = img.sampleGrid(
+      grid,
+      zoom: config.imageZoom,
+      offsetX: config.imageOffsetX,
+      offsetY: config.imageOffsetY,
+    );
     final adjust = config.imageAdjust;
     final m = l.m;
     final sub = m / 3;
@@ -401,9 +543,28 @@ class QrArtRenderer {
         config.moduleShape == ModuleShape.circle || config.moduleShape == ModuleShape.halftone;
     final intensity = config.halftoneIntensity;
     final light = config.lightColor.toARGB32() | 0xFF000000;
-    final darkMax = 1.0 - 0.75 * s; // dark modules: luma ≤ darkMax
-    final lightMin = 0.78 * s; // light modules: luma ≥ lightMin
     final centerFrac = 1 / 3 + s * 0.17;
+    final hasSubject = config.subjectShape != SubjectShape.off;
+    final sx = 0.5 + config.subjectX;
+    final sy = 0.5 + config.subjectY;
+    final hw = math.max(0.05, config.subjectWidth * 0.5);
+    final hh = math.max(0.05, config.subjectHeight * 0.5);
+    final edge = math.max(0.02, config.subjectSoftEdge * 0.85);
+    final r0 = math.max(0.0, 1.0 - edge * 0.5);
+    final r1 = 1.0 + edge * 0.5;
+
+    double subjectWeight(int r, int c) {
+      if (!hasSubject) return 0.0;
+      final nx = (c + 0.5) / n;
+      final ny = (r + 0.5) / n;
+      final dx = (nx - sx).abs() / hw;
+      final dy = (ny - sy).abs() / hh;
+      final d = config.subjectShape == SubjectShape.ellipse
+          ? math.sqrt(dx * dx + dy * dy)
+          : math.max(dx, dy);
+      final t = ((d - r0) / (r1 - r0)).clamp(0.0, 1.0);
+      return 1.0 - t * t * (3.0 - 2.0 * t);
+    }
 
     final batch = WeaveBatch(n * n * 9);
     for (var r = 0; r < n; r++) {
@@ -417,6 +578,12 @@ class QrArtRenderer {
           batch.add(x, y, m, color, false);
           continue;
         }
+        final w = subjectWeight(r, c);
+        final dotWeight =
+            (config.backgroundDots * (1.0 - w) + config.subjectDots * w).clamp(0.0, 1.0);
+        final outerStrength = s * dotWeight;
+        final darkMax = 1.0 - 0.75 * outerStrength;
+        final lightMin = 0.78 * outerStrength;
         for (var i = 0; i < 3; i++) {
           for (var j = 0; j < 3; j++) {
             if (i == 1 && j == 1) continue;
@@ -432,13 +599,31 @@ class QrArtRenderer {
             }
           }
         }
-        final cs = m * centerFrac;
+        final centerStrength =
+            (dotWeight + config.scanProtection * (1.0 - dotWeight)).clamp(0.0, 1.0);
+        final cs = m * centerFrac * (0.55 + 0.45 * centerStrength);
         final cx = x + (m - cs) / 2, cy = y + (m - cs) / 2;
-        final cc = dark ? config.moduleFill.colorAt(Offset(x + m / 2, y + m / 2), mr) : light;
+        final qrColor = dark ? config.moduleFill.colorAt(Offset(x + m / 2, y + m / 2), mr) : light;
+        final cc = centerStrength >= 0.999
+            ? qrColor
+            : _lerpArgb(
+                adjust.apply(samples[(r * 3 + 1) * grid + c * 3 + 1]),
+                qrColor,
+                centerStrength,
+              );
         batch.add(cx, cy, cs, cc, dotMode);
       }
     }
     return batch;
+  }
+
+  static int _lerpArgb(int a, int b, double t) {
+    final ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+    final br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+    final r = (ar + (br - ar) * t).round().clamp(0, 255);
+    final g = (ag + (bg - ag) * t).round().clamp(0, 255);
+    final bl = (ab + (bb - ab) * t).round().clamp(0, 255);
+    return 0xFF000000 | (r << 16) | (g << 8) | bl;
   }
 
   static int _push(int argb, bool dark, double darkMax, double lightMin) {
@@ -483,12 +668,48 @@ class QrArtRenderer {
 
   void paint(Canvas canvas, double size) {
     final l = layout(size);
+    final sh = sketchShadowOffset(size);
+    final cw = cardWidth(size);
+    final ch = cardHeight(size);
+    final isSketch = config.frameStyle == QrFrameStyle.sketch;
+    final clipped = config.frameStyle != QrFrameStyle.card;
+
+    if (isSketch) {
+      final shadow = ui.Path();
+      Shapes.rrectAll(UiPathSink(shadow), Rect.fromLTWH(sh, sh, cw, ch), cw * 0.035);
+      canvas.drawPath(shadow, Paint()..color = kInk);
+    }
+
+    if (clipped) {
+      final frame = ui.Path();
+      buildFramePath(UiPathSink(frame), cw, ch);
+      canvas.save();
+      canvas.clipPath(frame);
+    }
+
     if (!config.transparentBackground) {
-      canvas.drawRect(l.canvasRect, Paint()..color = config.backgroundColor);
+      final cardRect = Rect.fromLTWH(0, 0, cw, ch);
+      canvas.drawRect(cardRect, config.effectiveBackgroundFill.paintFor(cardRect));
+      if (showBgImage) {
+        _drawCroppedImage(
+          canvas,
+          bgImage!,
+          cardRect,
+          Paint()
+            ..filterQuality = FilterQuality.high
+            ..isAntiAlias = true
+            ..color = Color.fromRGBO(0, 0, 0, config.bgImageOpacity),
+          zoom: config.bgImageZoom,
+          offsetX: config.bgImageOffsetX,
+          offsetY: config.bgImageOffsetY,
+        );
+      }
     }
 
     if (showWeave) {
-      canvas.drawRect(l.matrixRect, Paint()..color = config.lightColor);
+      if (!showBgImage && config.backgroundMode != BackgroundMode.gradient) {
+        canvas.drawRect(l.matrixRect, Paint()..color = config.lightColor);
+      }
       _paintWeave(canvas, buildWeave(l));
     } else {
       final path = ui.Path();
@@ -507,6 +728,136 @@ class QrArtRenderer {
     }
 
     if (showLogo) _paintLogo(canvas, l);
+    if (showStandee) _paintStandee(canvas, cw, ch - cw);
+    if (clipped) canvas.restore();
+
+    if (isSketch) {
+      final bw = cw * 0.009;
+      final border = ui.Path();
+      Shapes.rrectAll(
+        UiPathSink(border),
+        Rect.fromLTWH(bw * 0.5, bw * 0.5, cw - bw, ch - bw),
+        math.max(0, cw * 0.035 - bw * 0.5),
+      );
+      canvas.drawPath(
+        border,
+        Paint()
+          ..color = kInk
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = bw,
+      );
+      final inset = cw * 0.022;
+      final inner = ui.Path();
+      Shapes.rrectAll(
+        UiPathSink(inner),
+        Rect.fromLTWH(inset, inset, cw - inset * 2, ch - inset * 2),
+        math.max(0, cw * 0.035 - inset),
+      );
+      canvas.drawPath(
+        inner,
+        Paint()
+          ..color = kInk.withValues(alpha: 0.16)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.0, cw * 0.003),
+      );
+    }
+  }
+
+  void _paintStandee(Canvas canvas, double w, double h) {
+    final card = footerCard;
+    if (card == null) return;
+    final top = w;
+    final isLightBg = config.transparentBackground ||
+        relativeLuminance(config.backgroundColor.toARGB32()) > 0.35;
+    final fg = isLightBg ? kInk : kWhite;
+    final muted = fg.withValues(alpha: 0.72);
+    final padX = w * 0.08;
+
+    canvas.drawLine(
+      Offset(padX, top - w * 0.01),
+      Offset(w - padX, top - w * 0.01),
+      Paint()
+        ..color = fg.withValues(alpha: 0.18)
+        ..strokeWidth = math.max(1.0, w * 0.003),
+    );
+
+    TextPainter makeText(String text, double fontSize, FontWeight weight, Color color,
+        {String? family}) {
+      return TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            color: color,
+            fontSize: fontSize,
+            fontWeight: weight,
+            fontFamily: family,
+            fontFamilyFallback: family == 'monospace'
+                ? const ['Menlo', 'Consolas', 'Courier New']
+                : null,
+          ),
+        ),
+        textAlign: TextAlign.center,
+        maxLines: 1,
+        ellipsis: '…',
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: w - padX * 2);
+    }
+
+    final nameTp = makeText(card.title, w * 0.048, FontWeight.w800, fg);
+    final idTp = card.subtitle != null
+        ? makeText(card.subtitle!, w * 0.033, FontWeight.w600, muted, family: 'monospace')
+        : null;
+    final hasBadge = card.badge != null;
+    final caption = hasBadge
+        ? makeText(card.badge!, w * 0.036, FontWeight.w800, kInk, family: 'monospace')
+        : makeText(card.caption, w * 0.025, FontWeight.w700, muted, family: 'monospace');
+
+    final gap1 = h * 0.08;
+    final gap2 = h * 0.11;
+    final badgePadY = hasBadge ? h * 0.06 : 0.0;
+    final contentH = nameTp.height +
+        (idTp != null ? gap1 + idTp.height : 0.0) +
+        gap2 +
+        caption.height +
+        badgePadY * 2;
+    var y = top + (h - contentH) * 0.42;
+
+    nameTp.paint(canvas, Offset((w - nameTp.width) / 2, y));
+    y += nameTp.height;
+    nameTp.dispose();
+
+    if (idTp != null) {
+      y += gap1;
+      idTp.paint(canvas, Offset((w - idTp.width) / 2, y));
+      y += idTp.height;
+      idTp.dispose();
+    }
+
+    y += gap2;
+    if (hasBadge) {
+      final badgePadX = w * 0.04;
+      final pill = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          (w - caption.width) / 2 - badgePadX,
+          y,
+          caption.width + badgePadX * 2,
+          caption.height + badgePadY * 2,
+        ),
+        Radius.circular(w * 0.015),
+      );
+      canvas.drawRRect(pill, Paint()..color = const Color(0xFFFFE66D));
+      canvas.drawRRect(
+        pill,
+        Paint()
+          ..color = kInk
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.0, w * 0.004),
+      );
+      caption.paint(canvas, Offset((w - caption.width) / 2, y + badgePadY));
+    } else {
+      caption.paint(canvas, Offset((w - caption.width) / 2, y));
+    }
+    caption.dispose();
   }
 
   void _paintWeave(Canvas canvas, WeaveBatch b) {
@@ -556,7 +907,15 @@ class QrArtRenderer {
       ..color = Color.fromRGBO(0, 0, 0, config.logoOpacity);
     final cf = config.imageAdjust.colorFilter;
     if (cf != null) paint.colorFilter = cf;
-    canvas.drawImageRect(img.image, img.squareCrop, lr, paint);
+    _drawCroppedImage(
+      canvas,
+      img,
+      lr,
+      paint,
+      zoom: config.imageZoom,
+      offsetX: config.imageOffsetX,
+      offsetY: config.imageOffsetY,
+    );
     canvas.restore();
     if (config.logoBorder) {
       final w = m * 0.24;
@@ -571,6 +930,30 @@ class QrArtRenderer {
       );
     }
   }
+
+  void _drawCroppedImage(
+    Canvas canvas,
+    QrSourceImage img,
+    Rect dst,
+    Paint paint, {
+    required double zoom,
+    required double offsetX,
+    required double offsetY,
+  }) {
+    final src = img.cropRect(zoom: zoom, offsetX: offsetX, offsetY: offsetY);
+    final imgBounds = Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());
+    final visSrc = src.intersect(imgBounds);
+    if (visSrc.isEmpty) return;
+    final sx = dst.width / src.width;
+    final sy = dst.height / src.height;
+    final visDst = Rect.fromLTWH(
+      dst.left + (visSrc.left - src.left) * sx,
+      dst.top + (visSrc.top - src.top) * sy,
+      visSrc.width * sx,
+      visSrc.height * sy,
+    );
+    canvas.drawImageRect(img.image, visSrc, visDst, paint);
+  }
 }
 
 // ===========================================================================
@@ -582,28 +965,37 @@ class QrArtPainter extends CustomPainter {
     required this.config,
     required this.matrix,
     this.image,
+    this.bgImage,
     this.message,
   });
 
   final QrDesignConfig config;
   final QrMatrix? matrix;
   final QrSourceImage? image;
+  final QrSourceImage? bgImage;
 
   /// Shown when there is no matrix (empty or invalid content).
   final String? message;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final side = size.shortestSide;
-    canvas.save();
-    canvas.translate((size.width - side) / 2, (size.height - side) / 2);
     final mtx = matrix;
     if (mtx == null) {
+      final side = size.shortestSide;
+      canvas.save();
+      canvas.translate((size.width - side) / 2, (size.height - side) / 2);
       _paintEmpty(canvas, side);
-    } else {
-      canvas.clipRect(Rect.fromLTWH(0, 0, side, side));
-      QrArtRenderer(config: config, matrix: mtx, image: image).paint(canvas, side);
+      canvas.restore();
+      return;
     }
+    final renderer = QrArtRenderer(config: config, matrix: mtx, image: image, bgImage: bgImage);
+    final aspect = QrArtRenderer.aspectRatioFor(config);
+    final w = math.min(size.width, size.height * aspect);
+    final h = renderer.totalHeight(w);
+    canvas.save();
+    canvas.translate((size.width - w) / 2, (size.height - h) / 2);
+    canvas.clipRect(Rect.fromLTWH(0, 0, w, h));
+    renderer.paint(canvas, w);
     canvas.restore();
   }
 
@@ -661,5 +1053,6 @@ class QrArtPainter extends CustomPainter {
       old.config != config ||
       old.matrix != matrix ||
       old.image != image ||
+      old.bgImage != bgImage ||
       old.message != message;
 }

@@ -7,7 +7,11 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Genqr Pro</string>
+	<string>GenQR Pro</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>GenQR Pro uses your photos to add a centre logo or weave a picture into your QR code.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>GenQR Pro saves exported QR codes to your photo library when you choose Save Image.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

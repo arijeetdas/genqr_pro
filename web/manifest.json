@@ -1,11 +1,11 @@
 {
-    "name": "genqr_pro",
-    "short_name": "genqr_pro",
+    "name": "GenQR",
+    "short_name": "GenQR",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#FAF7F0",
+    "theme_color": "#1E1E1E",
+    "description": "GenQR — clean, free QR codes with a hand-drawn studio feel.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -2,16 +2,22 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 
 /// Features that exist only in the full mobile studio (GenQR Pro).
 enum ProFeature {
-  photoWeave('Photo-Weave art mode', 'Blend a whole photo into the QR matrix.'),
+  photoWeave(
+    'Photo-Weave & Subject art',
+    'Blend a photo into the QR matrix with Subject masking & dot control.',
+  ),
   advancedShapes(
     'Advanced shapes',
     'Dots, diamonds, liquid modules, leaf & double-ink eyes.',
   ),
-  gradients('Multi-stop gradients', 'Linear & radial gradients for modules and eyes.'),
+  gradients(
+    'Multi-stop gradients',
+    'Linear & radial gradients for modules, eyes & background.',
+  ),
   transparentBackground('Transparent background', 'Export with an alpha background.'),
   advancedImage(
     'Advanced image controls',
-    'Masks, cutout padding, border, opacity, brightness & contrast.',
+    'Background image, zoom, pan, masks, cutout padding, border, brightness & contrast.',
   ),
   highResExport('2048 & 4096 px exports', 'Print-ready high-resolution PNG.'),
   svgExport('SVG vector export', 'Infinitely scalable vector output.'),
@@ -55,6 +61,11 @@ abstract final class AppBrand {
       : 'Clean, free QR codes in your browser';
 
   static const String proName = 'GenQR Pro';
+
+  static const String releasesUrl = 'https://github.com/arijeetdas/genqr_pro/releases';
+
+  /// Test hook: intercepts external URL launches when non-null.
+  static void Function(String url)? debugOnOpenUrl;
 
   /// Whether a given Pro feature is usable on this platform.
   static bool allows(ProFeature feature) => isPro;

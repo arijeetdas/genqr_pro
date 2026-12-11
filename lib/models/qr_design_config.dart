@@ -19,6 +19,7 @@ enum QrContentType {
   wifi('Wi-Fi'),
   email('Email'),
   phone('Phone'),
+  upi('UPI'),
   sms('SMS', isPro: true),
   vcard('Contact', isPro: true);
 
@@ -92,11 +93,41 @@ enum LogoMask {
   final bool isPro;
 }
 
+enum SubjectShape {
+  ellipse('Ellipse'),
+  rectangle('Rectangle'),
+  off('Off');
+
+  const SubjectShape(this.label);
+  final String label;
+}
+
 enum ExportFormat {
   png('PNG'),
   svg('SVG', isPro: true);
 
   const ExportFormat(this.label, {this.isPro = false});
+  final String label;
+  final bool isPro;
+}
+
+enum QrFrameStyle {
+  card('Card'),
+  rounded('Rounded'),
+  stamp('Stamp'),
+  ticket('Ticket'),
+  sketch('Sketch');
+
+  const QrFrameStyle(this.label);
+  final String label;
+}
+
+enum BackgroundMode {
+  color('Color'),
+  gradient('Gradient', isPro: true),
+  image('Image', isPro: true);
+
+  const BackgroundMode(this.label, {this.isPro = false});
   final String label;
   final bool isPro;
 }
@@ -119,6 +150,11 @@ class QrContent {
     this.emailSubject = '',
     this.emailBody = '',
     this.phone = '',
+    this.phoneIncludeTel = true,
+    this.upiId = '',
+    this.upiPayeeName = '',
+    this.upiAmount = '',
+    this.upiNote = '',
     this.smsNumber = '',
     this.smsMessage = '',
     this.vcFirstName = '',
@@ -142,6 +178,11 @@ class QrContent {
   final String emailSubject;
   final String emailBody;
   final String phone;
+  final bool phoneIncludeTel;
+  final String upiId;
+  final String upiPayeeName;
+  final String upiAmount;
+  final String upiNote;
   final String smsNumber;
   final String smsMessage;
   final String vcFirstName;
@@ -165,6 +206,11 @@ class QrContent {
     String? emailSubject,
     String? emailBody,
     String? phone,
+    bool? phoneIncludeTel,
+    String? upiId,
+    String? upiPayeeName,
+    String? upiAmount,
+    String? upiNote,
     String? smsNumber,
     String? smsMessage,
     String? vcFirstName,
@@ -188,6 +234,11 @@ class QrContent {
       emailSubject: emailSubject ?? this.emailSubject,
       emailBody: emailBody ?? this.emailBody,
       phone: phone ?? this.phone,
+      phoneIncludeTel: phoneIncludeTel ?? this.phoneIncludeTel,
+      upiId: upiId ?? this.upiId,
+      upiPayeeName: upiPayeeName ?? this.upiPayeeName,
+      upiAmount: upiAmount ?? this.upiAmount,
+      upiNote: upiNote ?? this.upiNote,
       smsNumber: smsNumber ?? this.smsNumber,
       smsMessage: smsMessage ?? this.smsMessage,
       vcFirstName: vcFirstName ?? this.vcFirstName,
@@ -230,7 +281,25 @@ class QrContent {
         return 'mailto:$to${params.isEmpty ? '' : '?${params.join('&')}'}';
       case QrContentType.phone:
         final p = phone.replaceAll(RegExp(r'[\s()\-]'), '');
-        return p.isEmpty ? '' : 'tel:$p';
+        if (p.isEmpty) return '';
+        return phoneIncludeTel ? 'tel:$p' : p;
+      case QrContentType.upi:
+        final pa = upiId.trim();
+        if (pa.isEmpty) return '';
+        final pn = upiPayeeName.trim();
+        final am = normalizedUpiAmount;
+        final tn = upiNote.trim();
+        return Uri(
+          scheme: 'upi',
+          host: 'pay',
+          queryParameters: {
+            'pa': pa,
+            if (pn.isNotEmpty) 'pn': pn,
+            if (am.isNotEmpty) 'am': am,
+            'cu': 'INR',
+            if (tn.isNotEmpty) 'tn': tn,
+          },
+        ).toString();
       case QrContentType.sms:
         final n = smsNumber.replaceAll(RegExp(r'[\s()\-]'), '');
         if (n.isEmpty) return '';
@@ -256,6 +325,15 @@ class QrContent {
         ];
         return lines.join('\r\n');
     }
+  }
+
+  /// Normalized positive INR amount string for UPI (`''` for open amount).
+  String get normalizedUpiAmount {
+    final raw = upiAmount.trim().replaceAll(RegExp(r'[,\s₹]'), '');
+    if (raw.isEmpty) return '';
+    final parsed = double.tryParse(raw);
+    if (parsed == null || parsed <= 0) return '';
+    return RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(raw) ? raw : parsed.toStringAsFixed(2);
   }
 
   static String _wifiEscape(String s) =>
@@ -397,6 +475,15 @@ class QrDesignConfig {
     this.eyeFrameFill = const QrFill.solid(kInk),
     this.eyePupilFill = const QrFill.solid(kInk),
     this.backgroundColor = kWhite,
+    this.backgroundMode = BackgroundMode.color,
+    this.backgroundFill = const QrFill(
+      kind: FillKind.linear,
+      colors: [kWhite, ui.Color(0xFFEAF6F6)],
+    ),
+    this.bgImageOpacity = 0.35,
+    this.bgImageZoom = 1.0,
+    this.bgImageOffsetX = 0.0,
+    this.bgImageOffsetY = 0.0,
     this.transparentBackground = false,
     this.quietZone = 4,
     this.imageMode = ImageMode.none,
@@ -408,10 +495,26 @@ class QrDesignConfig {
     this.imageBrightness = 0,
     this.imageContrast = 0,
     this.imageSaturation = 1,
+    this.imageZoom = 1.0,
+    this.imageOffsetX = 0.0,
+    this.imageOffsetY = 0.0,
     this.matrixStrength = 0.55,
     this.halftoneIntensity = 0.6,
+    this.subjectShape = SubjectShape.off,
+    this.subjectShowOutline = true,
+    this.subjectX = 0.0,
+    this.subjectY = 0.0,
+    this.subjectWidth = 0.58,
+    this.subjectHeight = 0.80,
+    this.subjectSoftEdge = 0.35,
+    this.subjectDots = 0.40,
+    this.backgroundDots = 1.0,
+    this.scanProtection = 0.50,
     this.exportSize = 1024,
     this.exportFormat = ExportFormat.png,
+    this.frameStyle = QrFrameStyle.card,
+    this.upiStandeeLabel = false,
+    this.wifiLabel = false,
   });
 
   final QrContent content;
@@ -423,6 +526,12 @@ class QrDesignConfig {
   final QrFill eyeFrameFill;
   final QrFill eyePupilFill;
   final ui.Color backgroundColor;
+  final BackgroundMode backgroundMode;
+  final QrFill backgroundFill;
+  final double bgImageOpacity;
+  final double bgImageZoom;
+  final double bgImageOffsetX;
+  final double bgImageOffsetY;
   final bool transparentBackground;
 
   /// Quiet-zone margin in modules (0..8).
@@ -448,14 +557,38 @@ class QrDesignConfig {
   /// 0..2
   final double imageSaturation;
 
+  /// 0.5..3.0 (1.0 = cover fit)
+  final double imageZoom;
+
+  /// -1..1 horizontal image pan
+  final double imageOffsetX;
+
+  /// -1..1 vertical image pan
+  final double imageOffsetY;
+
   /// How strongly the QR data pushes photo-weave sub-pixels (0..1).
   final double matrixStrength;
 
   /// Halftone dot modulation (0..1).
   final double halftoneIntensity;
 
+  /// Photo-weave subject highlight region (Pro).
+  final SubjectShape subjectShape;
+  final bool subjectShowOutline;
+  final double subjectX;
+  final double subjectY;
+  final double subjectWidth;
+  final double subjectHeight;
+  final double subjectSoftEdge;
+  final double subjectDots;
+  final double backgroundDots;
+  final double scanProtection;
+
   final int exportSize;
   final ExportFormat exportFormat;
+  final QrFrameStyle frameStyle;
+  final bool upiStandeeLabel;
+  final bool wifiLabel;
 
   ImageAdjust get imageAdjust => ImageAdjust(
     brightness: imageBrightness,
@@ -463,12 +596,22 @@ class QrDesignConfig {
     saturation: imageSaturation,
   );
 
-  /// Light colour used where the code must read as "white".
-  ui.Color get lightColor => transparentBackground ? kWhite : backgroundColor;
+  /// Active background fill (gradient when [backgroundMode] is gradient, else solid [backgroundColor]).
+  QrFill get effectiveBackgroundFill =>
+      backgroundMode == BackgroundMode.gradient && backgroundFill.isGradient
+          ? backgroundFill
+          : QrFill.solid(backgroundColor);
 
-  /// ECC is forced to H whenever a logo or photo blend is active.
+  /// Light colour used where the code must read as "white".
+  ui.Color get lightColor => transparentBackground
+      ? kWhite
+      : (backgroundMode == BackgroundMode.gradient ? effectiveBackgroundFill.primary : backgroundColor);
+
+  /// ECC is forced to H whenever a logo, photo blend, or UPI payment code is active.
   QrEcc effectiveEcc({required bool hasImage}) =>
-      hasImage && imageMode != ImageMode.none ? QrEcc.high : ecc;
+      content.type == QrContentType.upi || (hasImage && imageMode != ImageMode.none)
+          ? QrEcc.high
+          : ecc;
 
   QrDesignConfig copyWith({
     QrContent? content,
@@ -480,6 +623,12 @@ class QrDesignConfig {
     QrFill? eyeFrameFill,
     QrFill? eyePupilFill,
     ui.Color? backgroundColor,
+    BackgroundMode? backgroundMode,
+    QrFill? backgroundFill,
+    double? bgImageOpacity,
+    double? bgImageZoom,
+    double? bgImageOffsetX,
+    double? bgImageOffsetY,
     bool? transparentBackground,
     int? quietZone,
     ImageMode? imageMode,
@@ -491,10 +640,26 @@ class QrDesignConfig {
     double? imageBrightness,
     double? imageContrast,
     double? imageSaturation,
+    double? imageZoom,
+    double? imageOffsetX,
+    double? imageOffsetY,
     double? matrixStrength,
     double? halftoneIntensity,
+    SubjectShape? subjectShape,
+    bool? subjectShowOutline,
+    double? subjectX,
+    double? subjectY,
+    double? subjectWidth,
+    double? subjectHeight,
+    double? subjectSoftEdge,
+    double? subjectDots,
+    double? backgroundDots,
+    double? scanProtection,
     int? exportSize,
     ExportFormat? exportFormat,
+    QrFrameStyle? frameStyle,
+    bool? upiStandeeLabel,
+    bool? wifiLabel,
   }) {
     return QrDesignConfig(
       content: content ?? this.content,
@@ -506,6 +671,12 @@ class QrDesignConfig {
       eyeFrameFill: eyeFrameFill ?? this.eyeFrameFill,
       eyePupilFill: eyePupilFill ?? this.eyePupilFill,
       backgroundColor: backgroundColor ?? this.backgroundColor,
+      backgroundMode: backgroundMode ?? this.backgroundMode,
+      backgroundFill: backgroundFill ?? this.backgroundFill,
+      bgImageOpacity: (bgImageOpacity ?? this.bgImageOpacity).clamp(0.10, 1.0),
+      bgImageZoom: (bgImageZoom ?? this.bgImageZoom).clamp(0.5, 3.0),
+      bgImageOffsetX: (bgImageOffsetX ?? this.bgImageOffsetX).clamp(-1.0, 1.0),
+      bgImageOffsetY: (bgImageOffsetY ?? this.bgImageOffsetY).clamp(-1.0, 1.0),
       transparentBackground: transparentBackground ?? this.transparentBackground,
       quietZone: (quietZone ?? this.quietZone).clamp(0, 8),
       imageMode: imageMode ?? this.imageMode,
@@ -517,10 +688,26 @@ class QrDesignConfig {
       imageBrightness: (imageBrightness ?? this.imageBrightness).clamp(-1.0, 1.0),
       imageContrast: (imageContrast ?? this.imageContrast).clamp(-1.0, 1.0),
       imageSaturation: (imageSaturation ?? this.imageSaturation).clamp(0.0, 2.0),
+      imageZoom: (imageZoom ?? this.imageZoom).clamp(0.5, 3.0),
+      imageOffsetX: (imageOffsetX ?? this.imageOffsetX).clamp(-1.0, 1.0),
+      imageOffsetY: (imageOffsetY ?? this.imageOffsetY).clamp(-1.0, 1.0),
       matrixStrength: (matrixStrength ?? this.matrixStrength).clamp(0.0, 1.0),
       halftoneIntensity: (halftoneIntensity ?? this.halftoneIntensity).clamp(0.0, 1.0),
+      subjectShape: subjectShape ?? this.subjectShape,
+      subjectShowOutline: subjectShowOutline ?? this.subjectShowOutline,
+      subjectX: (subjectX ?? this.subjectX).clamp(-0.5, 0.5),
+      subjectY: (subjectY ?? this.subjectY).clamp(-0.5, 0.5),
+      subjectWidth: (subjectWidth ?? this.subjectWidth).clamp(0.10, 1.0),
+      subjectHeight: (subjectHeight ?? this.subjectHeight).clamp(0.10, 1.0),
+      subjectSoftEdge: (subjectSoftEdge ?? this.subjectSoftEdge).clamp(0.0, 1.0),
+      subjectDots: (subjectDots ?? this.subjectDots).clamp(0.0, 1.0),
+      backgroundDots: (backgroundDots ?? this.backgroundDots).clamp(0.0, 1.0),
+      scanProtection: (scanProtection ?? this.scanProtection).clamp(0.0, 1.0),
       exportSize: exportSize ?? this.exportSize,
       exportFormat: exportFormat ?? this.exportFormat,
+      frameStyle: frameStyle ?? this.frameStyle,
+      upiStandeeLabel: upiStandeeLabel ?? this.upiStandeeLabel,
+      wifiLabel: wifiLabel ?? this.wifiLabel,
     );
   }
 
@@ -535,6 +722,8 @@ class QrDesignConfig {
       moduleFill: solid(moduleFill),
       eyeFrameFill: solid(eyeFrameFill),
       eyePupilFill: solid(eyePupilFill),
+      backgroundMode: BackgroundMode.color,
+      backgroundFill: QrFill.solid(backgroundColor),
       transparentBackground: false,
       imageMode: imageMode.isPro ? ImageMode.logo : imageMode,
       logoMask: logoMask.isPro ? LogoMask.square : logoMask,
@@ -544,6 +733,10 @@ class QrDesignConfig {
       imageBrightness: 0,
       imageContrast: 0,
       imageSaturation: 1,
+      imageZoom: 1.0,
+      imageOffsetX: 0.0,
+      imageOffsetY: 0.0,
+      subjectShape: SubjectShape.off,
       exportSize: exportSize > 1024 ? 1024 : exportSize,
       exportFormat: ExportFormat.png,
     );
@@ -574,7 +767,9 @@ class ScanSafetyReport {
     required bool hasImage,
     int? matrixSize,
   }) {
-    final light = c.lightColor.toARGB32();
+    final lights = c.transparentBackground
+        ? [kWhite.toARGB32()]
+        : c.effectiveBackgroundFill.stops.map((e) => e.toARGB32()).toList();
     final inks = [
       ...c.moduleFill.stops,
       ...c.eyeFrameFill.stops,
@@ -584,11 +779,18 @@ class ScanSafetyReport {
     var worst = 21.0;
     var inkLum = 0.0;
     for (final ink in inks) {
-      worst = math.min(worst, contrastRatio(ink, light));
       inkLum += relativeLuminance(ink);
+      for (final light in lights) {
+        worst = math.min(worst, contrastRatio(ink, light));
+      }
     }
     inkLum /= inks.length;
-    final inverted = inkLum > relativeLuminance(light);
+    var bgLum = 0.0;
+    for (final light in lights) {
+      bgLum += relativeLuminance(light);
+    }
+    bgLum /= lights.length;
+    final inverted = inkLum > bgLum;
 
     final warnings = <String>[];
     var level = SafetyLevel.safe;
@@ -602,10 +804,19 @@ class ScanSafetyReport {
       level = SafetyLevel.danger;
     }
 
-    if (worst < 3) {
-      danger('Contrast ${worst.toStringAsFixed(1)}:1 is too low. Darken the ink or lighten the background.');
-    } else if (worst < 4.5) {
-      caution('Contrast is borderline. Aim for 4.5:1 or more.');
+    final isUpi = c.content.type == QrContentType.upi;
+    if (worst < (isUpi ? 4.5 : 3)) {
+      danger(
+        isUpi
+            ? 'Contrast ${worst.toStringAsFixed(1)}:1 is too low for UPI payment scanning (aim for 4.5:1+).'
+            : 'Contrast ${worst.toStringAsFixed(1)}:1 is too low. Darken the ink or lighten the background.',
+      );
+    } else if (worst < (isUpi ? 7.0 : 4.5)) {
+      caution(
+        isUpi
+            ? 'Aim for 7:1 or higher contrast for instant UPI payment scanning.'
+            : 'Contrast is borderline. Aim for 4.5:1 or more.',
+      );
     }
     if (inverted) {
       danger('Light ink on a dark background (inverted) fails on many scanners.');
@@ -616,6 +827,14 @@ class ScanSafetyReport {
     if (c.quietZone < 2) {
       caution('Quiet zone under 2 modules can break scanning on busy surfaces.');
     }
+    if (c.frameStyle != QrFrameStyle.card && c.quietZone == 0) {
+      caution('Quiet zone 0 with ${c.frameStyle.label} frame may clip outer modules.');
+    }
+    if (c.backgroundMode == BackgroundMode.image &&
+        !c.transparentBackground &&
+        c.bgImageOpacity > 0.55) {
+      caution('High background image opacity may lower contrast — keep around 25–45% and test scanning.');
+    }
     if (hasImage && c.imageMode == ImageMode.logo && matrixSize != null) {
       final side = c.logoScale * matrixSize + 2 * c.logoPadding;
       final coverage = (side * side) / (matrixSize * matrixSize);
@@ -625,6 +844,13 @@ class ScanSafetyReport {
     }
     if (hasImage && c.imageMode == ImageMode.photoWeave && c.matrixStrength < 0.35) {
       caution('Low matrix strength: the photo may overpower the code.');
+    }
+    if (hasImage &&
+        c.imageMode == ImageMode.photoWeave &&
+        c.subjectShape != SubjectShape.off &&
+        c.subjectDots < 0.25 &&
+        c.scanProtection < 0.35) {
+      caution('Subject dots and scan protection are low — verify scan on a device.');
     }
     return ScanSafetyReport(ratio: worst, level: level, warnings: warnings);
   }
@@ -794,6 +1020,10 @@ class QrStudioController extends ChangeNotifier {
   QrSourceImage? get image => _image;
   bool get hasImage => _image != null;
 
+  QrSourceImage? _bgImage;
+  QrSourceImage? get bgImage => _bgImage;
+  bool get hasBgImage => _bgImage != null;
+
   QrMatrix? _matrix;
   QrMatrix? get matrix => _matrix;
 
@@ -811,7 +1041,10 @@ class QrStudioController extends ChangeNotifier {
   );
 
   QrEcc get effectiveEcc => _config.effectiveEcc(hasImage: hasImage);
-  bool get eccLocked => effectiveEcc != _config.ecc || (hasImage && _config.imageMode != ImageMode.none);
+  bool get eccLocked =>
+      effectiveEcc != _config.ecc ||
+      _config.content.type == QrContentType.upi ||
+      (hasImage && _config.imageMode != ImageMode.none);
 
   bool allows(ProFeature feature) => isPro;
 
@@ -856,6 +1089,35 @@ class QrStudioController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Decodes and installs a background image.
+  Future<void> setBgImageBytes(Uint8List bytes) async {
+    final decoded = await QrSourceImage.decode(bytes);
+    _bgImage?.dispose();
+    _bgImage = decoded;
+    _config = _config.copyWith(
+      backgroundMode: BackgroundMode.image,
+      transparentBackground: false,
+    );
+    _report = null;
+    notifyListeners();
+  }
+
+  Future<void> useForegroundAsBgImage() async {
+    final src = _image;
+    if (src == null) return;
+    await setBgImageBytes(await src.pngBytes());
+  }
+
+  void clearBgImage() {
+    _bgImage?.dispose();
+    _bgImage = null;
+    if (_config.backgroundMode == BackgroundMode.image) {
+      _config = _config.copyWith(backgroundMode: BackgroundMode.color);
+    }
+    _report = null;
+    notifyListeners();
+  }
+
   void applyPreset(QrPreset preset) {
     if (!isPro) return;
     update((c) => preset.apply(c, hasImage: hasImage));
@@ -893,6 +1155,7 @@ class QrStudioController extends ChangeNotifier {
   @override
   void dispose() {
     _image?.dispose();
+    _bgImage?.dispose();
     super.dispose();
   }
 }

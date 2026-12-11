@@ -1,5 +1,5 @@
 name: genqr_pro
-description: "A new Flutter project."
+description: "GenQR Pro — artistic QR studio (GenQR on the web)."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -49,11 +49,7 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
-
-# For information on the generic Dart part of this file, see the
-# following page: https://dart.dev/tools/pub/pubspec
-
-# The following section is specific to Flutter packages.
+  zxing2: ^0.2.4
 flutter:
 
   # The following line ensures that the Material Icons font is

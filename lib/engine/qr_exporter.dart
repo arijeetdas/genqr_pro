@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -19,21 +20,30 @@ class QrExportFile {
 
 /// Off-screen rendering and file output.
 abstract final class QrExporter {
-  /// Renders the design at exactly [size] x [size] pixels as PNG.
+  /// Renders the design at width [size] (and height [size], or taller when a
+  /// UPI Payment Card / Standee label is enabled) as PNG.
   static Future<Uint8List> renderPng({
     required QrDesignConfig config,
     required QrMatrix matrix,
     QrSourceImage? image,
+    QrSourceImage? bgImage,
     required int size,
   }) async {
+    final renderer = QrArtRenderer(
+      config: config,
+      matrix: matrix,
+      image: image,
+      bgImage: bgImage,
+    );
+    final height = renderer.exportHeight(size);
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(
       recorder,
-      ui.Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()),
+      ui.Rect.fromLTWH(0, 0, size.toDouble(), height.toDouble()),
     );
-    QrArtRenderer(config: config, matrix: matrix, image: image).paint(canvas, size.toDouble());
+    renderer.paint(canvas, size.toDouble());
     final picture = recorder.endRecording();
-    final rendered = await picture.toImage(size, size);
+    final rendered = await picture.toImage(size, height);
     picture.dispose();
     final data = await rendered.toByteData(format: ui.ImageByteFormat.png);
     rendered.dispose();
@@ -41,15 +51,22 @@ abstract final class QrExporter {
     return data.buffer.asUint8List();
   }
 
-  /// Builds a standalone SVG document with a `size` x `size` viewBox.
+  /// Builds a standalone SVG document with a `size` x `height` viewBox.
   static Future<String> buildSvg({
     required QrDesignConfig config,
     required QrMatrix matrix,
     QrSourceImage? image,
+    QrSourceImage? bgImage,
     required int size,
   }) async {
-    final renderer = QrArtRenderer(config: config, matrix: matrix, image: image);
+    final renderer = QrArtRenderer(
+      config: config,
+      matrix: matrix,
+      image: image,
+      bgImage: bgImage,
+    );
     final s = size.toDouble();
+    final totalH = renderer.exportHeight(size);
     final l = renderer.layout(s);
     String n(double v) => SvgPathSink.n(v);
 
@@ -82,16 +99,51 @@ abstract final class QrExporter {
       return 'fill="url(#$id)"';
     }
 
+    final sh = renderer.sketchShadowOffset(s);
+    final cw = renderer.cardWidth(s);
+    final ch = renderer.cardHeight(s);
+    final isSketch = config.frameStyle == QrFrameStyle.sketch;
+    final clipped = config.frameStyle != QrFrameStyle.card;
+    final clipId = '${config.frameStyle.name}Clip';
+    if (clipped) {
+      final frame = SvgPathSink();
+      renderer.buildFramePath(frame, cw, ch);
+      defs.write('<clipPath id="$clipId"><path d="$frame"/></clipPath>');
+    }
+
     if (!config.transparentBackground) {
-      body.write('<rect width="$size" height="$size" fill="${_hex(config.backgroundColor.toARGB32())}"/>');
+      final cardRect = ui.Rect.fromLTWH(0, 0, cw, ch);
+      body.write('<rect width="${n(cw)}" height="${n(ch)}" ${fillAttr(config.effectiveBackgroundFill, cardRect)}/>');
+      if (renderer.showBgImage) {
+        final bg = bgImage!;
+        final src = bg.cropRect(
+          zoom: config.bgImageZoom,
+          offsetX: config.bgImageOffsetX,
+          offsetY: config.bgImageOffsetY,
+        );
+        final scaleX = cw / src.width;
+        final scaleY = ch / src.height;
+        final ix = -src.left * scaleX;
+        final iy = -src.top * scaleY;
+        final iw = bg.width * scaleX;
+        final ih = bg.height * scaleY;
+        final bgPng = base64Encode(await bg.pngBytes());
+        body.write(
+          '<image x="${n(ix)}" y="${n(iy)}" width="${n(iw)}" height="${n(ih)}" '
+          'preserveAspectRatio="none" opacity="${n(config.bgImageOpacity)}" '
+          'href="data:image/png;base64,$bgPng"/>',
+        );
+      }
     }
 
     if (renderer.showWeave) {
       final mr = l.matrixRect;
-      body.write(
-        '<rect x="${n(mr.left)}" y="${n(mr.top)}" width="${n(mr.width)}" height="${n(mr.height)}" '
-        'fill="${_hex(config.lightColor.toARGB32())}"/>',
-      );
+      if (!renderer.showBgImage && config.backgroundMode != BackgroundMode.gradient) {
+        body.write(
+          '<rect x="${n(mr.left)}" y="${n(mr.top)}" width="${n(mr.width)}" height="${n(mr.height)}" '
+          'fill="${_hex(config.lightColor.toARGB32())}"/>',
+        );
+      }
       final batch = renderer.buildWeave(l);
       body.write('<g shape-rendering="crispEdges">');
       for (var i = 0; i < batch.count; i++) {
@@ -142,10 +194,21 @@ abstract final class QrExporter {
         );
         filterAttr = ' filter="url(#logoAdjust)"';
       }
+      final src = image.cropRect(
+        zoom: config.imageZoom,
+        offsetX: config.imageOffsetX,
+        offsetY: config.imageOffsetY,
+      );
+      final scaleX = lr.width / src.width;
+      final scaleY = lr.height / src.height;
+      final ix = lr.left - src.left * scaleX;
+      final iy = lr.top - src.top * scaleY;
+      final iw = image.width * scaleX;
+      final ih = image.height * scaleY;
       final png = base64Encode(await image.pngBytes());
       body.write(
-        '<g clip-path="url(#logoClip)"><image x="${n(lr.left)}" y="${n(lr.top)}" '
-        'width="${n(lr.width)}" height="${n(lr.height)}" preserveAspectRatio="xMidYMid slice" '
+        '<g clip-path="url(#logoClip)"><image x="${n(ix)}" y="${n(iy)}" '
+        'width="${n(iw)}" height="${n(ih)}" preserveAspectRatio="none" '
         'opacity="${n(config.logoOpacity)}"$filterAttr href="data:image/png;base64,$png"/></g>',
       );
       if (config.logoBorder) {
@@ -159,17 +222,83 @@ abstract final class QrExporter {
       }
     }
 
+    final card = renderer.footerCard;
+    if (card != null) {
+      final h = ch - cw;
+      final isLightBg = config.transparentBackground ||
+          relativeLuminance(config.backgroundColor.toARGB32()) > 0.35;
+      final fgHex = isLightBg ? '#1E1E1E' : '#FFFFFF';
+      final padX = cw * 0.08;
+      final cx = n(cw / 2);
+      body.write(
+        '<line x1="${n(padX)}" y1="${n(cw - cw * 0.01)}" x2="${n(cw - padX)}" y2="${n(cw - cw * 0.01)}" '
+        'stroke="$fgHex" stroke-opacity="0.18" stroke-width="${n(cw * 0.003)}"/>',
+      );
+      var y = cw + h * 0.24;
+      body.write(
+        '<text x="$cx" y="${n(y)}" text-anchor="middle" font-family="sans-serif" '
+        'font-size="${n(cw * 0.048)}" font-weight="800" fill="$fgHex">${_xmlEscape(card.title)}</text>',
+      );
+      if (card.subtitle != null) {
+        y += h * 0.24;
+        body.write(
+          '<text x="$cx" y="${n(y)}" text-anchor="middle" font-family="monospace" '
+          'font-size="${n(cw * 0.033)}" font-weight="600" fill="$fgHex" fill-opacity="0.72">'
+          '${_xmlEscape(card.subtitle!)}</text>',
+        );
+      }
+      if (card.badge != null) {
+        final pillW = cw * 0.34;
+        final pillH = h * 0.26;
+        final pillY = cw + h * 0.62;
+        body.write(
+          '<rect x="${n((cw - pillW) / 2)}" y="${n(pillY)}" width="${n(pillW)}" height="${n(pillH)}" '
+          'rx="${n(cw * 0.015)}" fill="#FFE66D" stroke="#1E1E1E" stroke-width="${n(cw * 0.004)}"/>',
+        );
+        body.write(
+          '<text x="$cx" y="${n(pillY + pillH * 0.68)}" text-anchor="middle" font-family="monospace" '
+          'font-size="${n(cw * 0.036)}" font-weight="800" fill="#1E1E1E">${_xmlEscape(card.badge!)}</text>',
+        );
+      } else {
+        body.write(
+          '<text x="$cx" y="${n(cw + h * 0.78)}" text-anchor="middle" font-family="monospace" '
+          'font-size="${n(cw * 0.025)}" font-weight="700" fill="$fgHex" fill-opacity="0.72">'
+          '${_xmlEscape(card.caption)}</text>',
+        );
+      }
+    }
+
     final out = StringBuffer()
       ..write('<?xml version="1.0" encoding="UTF-8"?>\n')
       ..write(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="$size" height="$size" '
-        'viewBox="0 0 $size $size" shape-rendering="geometricPrecision">',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="$size" height="$totalH" '
+        'viewBox="0 0 $size $totalH" shape-rendering="geometricPrecision">',
       )
       ..write('<!-- QR v${matrix.version} · ECC ${matrix.ecc.letter} · ${matrix.size}x${matrix.size} modules -->');
     if (defs.isNotEmpty) out.write('<defs>$defs</defs>');
-    out
-      ..write(body)
-      ..write('</svg>\n');
+    if (isSketch) {
+      out.write(
+        '<rect x="${n(sh)}" y="${n(sh)}" width="${n(cw)}" height="${n(ch)}" '
+        'rx="${n(cw * 0.035)}" fill="#1E1E1E"/>',
+      );
+    }
+    if (clipped) out.write('<g clip-path="url(#$clipId)">');
+    out.write(body);
+    if (clipped) out.write('</g>');
+    if (isSketch) {
+      final bw = cw * 0.009;
+      final inset = cw * 0.022;
+      out.write(
+        '<rect x="${n(bw * 0.5)}" y="${n(bw * 0.5)}" width="${n(cw - bw)}" height="${n(ch - bw)}" '
+        'rx="${n(math.max(0, cw * 0.035 - bw * 0.5))}" fill="none" stroke="#1E1E1E" stroke-width="${n(bw)}"/>',
+      );
+      out.write(
+        '<rect x="${n(inset)}" y="${n(inset)}" width="${n(cw - inset * 2)}" height="${n(ch - inset * 2)}" '
+        'rx="${n(math.max(0, cw * 0.035 - inset))}" fill="none" stroke="#1E1E1E" stroke-opacity="0.16" '
+        'stroke-width="${n(math.max(1.0, cw * 0.003))}"/>',
+      );
+    }
+    out.write('</svg>\n');
     return out.toString();
   }
 
@@ -178,6 +307,7 @@ abstract final class QrExporter {
     required QrDesignConfig config,
     required QrMatrix matrix,
     QrSourceImage? image,
+    QrSourceImage? bgImage,
   }) async {
     final stamp = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
@@ -189,6 +319,7 @@ abstract final class QrExporter {
           config: config,
           matrix: matrix,
           image: image,
+          bgImage: bgImage,
           size: config.exportSize,
         );
         return QrExportFile(bytes: bytes, fileName: '${base}_${config.exportSize}.png', mimeType: 'image/png');
@@ -197,6 +328,7 @@ abstract final class QrExporter {
           config: config,
           matrix: matrix,
           image: image,
+          bgImage: bgImage,
           size: config.exportSize,
         );
         return QrExportFile(
@@ -214,4 +346,10 @@ abstract final class QrExporter {
 
   static String _hex(int argb) =>
       '#${(argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+
+  static String _xmlEscape(String s) => s
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
 }

@@ -1,0 +1,225 @@
+name: Build & Release Mobile Apps
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Publish artifacts to a GitHub Release'
+        type: boolean
+        default: false
+      release_tag:
+        description: 'Tag name if publishing a manual release (defaults to v<pubspec-version>)'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  # Opt all JavaScript actions into GitHub Actions' latest supported Node 24 runtime.
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  build-android:
+    name: Build Signed Android APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      apk_name: ${{ steps.build.outputs.apk_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Resolve version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(awk -F'[:+ ]+' '/^version:/{print $2; exit}' pubspec.yaml)"
+          fi
+          if [[ -z "${VERSION}" ]]; then
+            echo "::error::Could not resolve app version from tag or pubspec.yaml."
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved version: ${VERSION}"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Verify codebase & run tests
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+
+      - name: Configure Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_KEYSTORE_BASE64}" || -z "${ANDROID_KEYSTORE_PASSWORD}" ]]; then
+            echo "::error::Missing required signing secrets (ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD)."
+            exit 1
+          fi
+          ALIAS="${ANDROID_KEY_ALIAS:-genqr_pro}"
+          KEY_PASS="${ANDROID_KEY_PASSWORD:-${ANDROID_KEYSTORE_PASSWORD}}"
+
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 --decode > android/app/upload-keystore.jks
+
+          cat > android/key.properties <<EOF
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyPassword=${KEY_PASS}
+          keyAlias=${ALIAS}
+          storeFile=upload-keystore.jks
+          EOF
+
+      - name: Build signed arm64-v8a APK
+        id: build
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          flutter build apk --release --target-platform android-arm64 --split-per-abi
+
+          RAW_APK="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          if [[ ! -f "${RAW_APK}" ]]; then
+            echo "::error::Expected APK not found at ${RAW_APK}"
+            exit 1
+          fi
+
+          APK_NAME="GenQR-Pro-v${VERSION}arm64-v8a.apk"
+          mkdir -p dist
+          cp "${RAW_APK}" "dist/${APK_NAME}"
+
+          # Verify APK signature and confirm it is not signed with the debug keystore.
+          APKSIGNER="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          if [[ -n "${APKSIGNER}" ]]; then
+            CERT_INFO="$("${APKSIGNER}" verify --print-certs "dist/${APK_NAME}")"
+            echo "${CERT_INFO}"
+            if grep -qi "Android Debug" <<< "${CERT_INFO}"; then
+              echo "::error::APK was signed with the debug certificate instead of the release keystore."
+              exit 1
+            fi
+          fi
+
+          echo "apk_name=${APK_NAME}" >> "${GITHUB_OUTPUT}"
+          ls -lh "dist/${APK_NAME}"
+
+      - name: Clean up signing secrets
+        if: always()
+        run: rm -f android/key.properties android/app/upload-keystore.jks
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-arm64-apk
+          path: dist/${{ steps.build.outputs.apk_name }}
+          if-no-files-found: error
+          retention-days: 14
+
+  build-ios:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-latest
+    outputs:
+      ipa_name: ${{ steps.package.outputs.ipa_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Build unsigned iOS app bundle
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        id: package
+        run: |
+          set -euo pipefail
+          APP_BUNDLE="build/ios/iphoneos/Runner.app"
+          if [[ ! -d "${APP_BUNDLE}" ]]; then
+            echo "::error::Expected iOS Runner.app not found at ${APP_BUNDLE}"
+            exit 1
+          fi
+
+          IPA_NAME="GenQR-Pro-iOS.ipa"
+          rm -rf build/ipa dist
+          mkdir -p build/ipa/Payload dist
+          cp -R "${APP_BUNDLE}" build/ipa/Payload/
+          (cd build/ipa && zip -qry "../../dist/${IPA_NAME}" Payload)
+
+          # Sanity-check the archive contains Payload/Runner.app/Info.plist.
+          unzip -l "dist/${IPA_NAME}" | grep -q "Payload/Runner.app/Info.plist"
+          ls -lh "dist/${IPA_NAME}"
+          echo "ipa_name=${IPA_NAME}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-unsigned-ipa
+          path: dist/${{ steps.package.outputs.ipa_name }}
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-android, build-ios]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APK_NAME: ${{ needs.build-android.outputs.apk_name }}
+          IPA_NAME: ${{ needs.build-ios.outputs.ipa_name }}
+          VERSION: ${{ needs.build-android.outputs.version }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="v${VERSION}"
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "dist/${APK_NAME}" "dist/${IPA_NAME}" --clobber
+          else
+            gh release create "${TAG}" "dist/${APK_NAME}" "dist/${IPA_NAME}" \
+              --title "GenQR Pro ${TAG}" \
+              --generate-notes
+          fi

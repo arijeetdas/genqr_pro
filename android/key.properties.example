@@ -1,0 +1,5 @@
+# Copy this file to android/key.properties (never commit android/key.properties or *.jks)
+storePassword=YOUR_KEYSTORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=genqr_pro
+storeFile=upload-keystore.jks
