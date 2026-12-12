@@ -6,7 +6,9 @@ import 'package:genqr_pro/engine/image_sampler.dart';
 import 'package:genqr_pro/engine/qr_art_painter.dart';
 import 'package:genqr_pro/engine/qr_exporter.dart';
 import 'package:genqr_pro/engine/qr_matrix_service.dart';
+import 'package:genqr_pro/engine/qr_scan_verifier.dart';
 import 'package:genqr_pro/models/qr_design_config.dart';
+import 'package:genqr_pro/services/history_service.dart';
 import 'package:zxing2/qrcode.dart';
 
 /// Decodes a PNG with the pure-Dart ZXing port (dev dependency only).
@@ -586,6 +588,126 @@ void main() {
         image: img,
         size: 900,
       );
+    });
+  });
+
+  group('Smart Scan Check, Reset All, History & Bg Margin', () {
+    test('QrScanVerifier verifies matching payloads and optimises unreadable codes', () async {
+      const clean = QrDesignConfig(
+        content: QrContent(type: QrContentType.url, url: 'https://genqr.pro/check'),
+      );
+      final pass = await QrScanVerifier.verify(clean);
+      expect(pass.matched, isTrue);
+      expect(pass.decodedData, 'https://genqr.pro/check');
+
+      const broken = QrDesignConfig(
+        content: QrContent(type: QrContentType.text, text: 'GENQR-CHECK-42'),
+        moduleShape: ModuleShape.liquid,
+        moduleFill: QrFill.solid(ui.Color(0xFFF0F0F0)),
+        eyeFrameFill: QrFill.solid(ui.Color(0xFFF0F0F0)),
+        eyePupilFill: QrFill.solid(ui.Color(0xFFF0F0F0)),
+        backgroundColor: kWhite,
+      );
+      final fail = await QrScanVerifier.verify(broken);
+      expect(fail.matched, isFalse);
+
+      final opt = await QrScanVerifier.optimize(config: broken);
+      expect(opt.succeeded, isTrue);
+      expect(opt.verification.decodedData, 'GENQR-CHECK-42');
+      expect(opt.changes, isNotEmpty);
+    });
+
+    test('bgImageMargin adds protective cushion in PNG and SVG and stays scannable', () async {
+      final bg = await QrSourceImage.decode(await syntheticPhoto(size: 300));
+      const cfg = QrDesignConfig(
+        content: QrContent(type: QrContentType.url, url: 'https://genqr.pro/bg-margin'),
+        backgroundMode: BackgroundMode.image,
+        bgImageOpacity: 0.9,
+        bgImageMargin: 1.2,
+      );
+      final m = QrMatrixService.encode(cfg.content.encode(), cfg.ecc);
+      final png = await QrExporter.renderPng(config: cfg, matrix: m, bgImage: bg, size: 600);
+      expect(await decodeQrPng(png), 'https://genqr.pro/bg-margin');
+
+      final svg = await QrExporter.buildSvg(config: cfg, matrix: m, bgImage: bg, size: 600);
+      expect(svg, contains('<image '));
+      expect(svg, contains('<rect x="'));
+    });
+
+    test('QrStudioController.resetAll resets content, styling, and uploaded images', () async {
+      final controller = QrStudioController(isPro: true);
+      final photo = await syntheticPhoto(size: 200);
+      await controller.setImageBytes(photo);
+      await controller.setBgImageBytes(photo);
+      controller.update(
+        (c) => c.copyWith(
+          content: const QrContent(type: QrContentType.text, text: 'Custom text'),
+          moduleShape: ModuleShape.liquid,
+          bgImageMargin: 1.5,
+        ),
+      );
+      expect(controller.hasImage, isTrue);
+      expect(controller.hasBgImage, isTrue);
+      expect(controller.config.content.type, QrContentType.text);
+
+      controller.resetAll();
+      expect(controller.hasImage, isFalse);
+      expect(controller.hasBgImage, isFalse);
+      expect(controller.config, const QrDesignConfig());
+      controller.dispose();
+    });
+
+    test('HistoryService records single and grouped batch entries and supports multi/all delete', () async {
+      final history = HistoryService(memoryOnly: true);
+      const singleCfg = QrDesignConfig(
+        content: QrContent(type: QrContentType.url, url: 'https://genqr.pro/one'),
+        exportSize: 512,
+      );
+      final singleMtx = QrMatrixService.encode(singleCfg.content.encode(), singleCfg.ecc);
+      final singleFile = await QrExporter.export(
+        config: singleCfg,
+        matrix: singleMtx,
+        fileName: 'SingleCode',
+      );
+      final singleEntry = await history.recordSingle(
+        title: 'SingleCode',
+        file: singleFile,
+        config: singleCfg,
+        matrix: singleMtx,
+      );
+      expect(singleEntry.isBatch, isFalse);
+
+      final batchItems = <({QrExportFile file, QrDesignConfig config, QrMatrix matrix})>[];
+      for (var i = 1; i <= 3; i++) {
+        final c = QrDesignConfig(
+          content: QrContent(type: QrContentType.url, url: 'https://genqr.pro/$i'),
+          exportSize: 512,
+        );
+        final m = QrMatrixService.encode(c.content.encode(), c.ecc);
+        final f = await QrExporter.export(config: c, matrix: m, fileName: 'Event-$i');
+        batchItems.add((file: f, config: c, matrix: m));
+      }
+      final batchEntry = await history.recordBatch(
+        batchName: 'Event',
+        format: ExportFormat.png,
+        contentTypeLabel: 'URL',
+        items: batchItems,
+      );
+
+      expect(history.entries.length, 2);
+      expect(batchEntry.isBatch, isTrue);
+      expect(batchEntry.items.map((e) => e.fileName).toList(), [
+        'Event-1.png',
+        'Event-2.png',
+        'Event-3.png',
+      ]);
+
+      await history.deleteEntries({singleEntry.id});
+      expect(history.entries.length, 1);
+      expect(history.entries.single.id, batchEntry.id);
+
+      await history.deleteAll();
+      expect(history.entries, isEmpty);
     });
   });
 }

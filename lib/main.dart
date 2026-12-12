@@ -34,7 +34,7 @@ class _GenQrAppState extends State<GenQrApp> {
 
   void _enterStudio(QrDesignConfig? preset) {
     if (preset != null) {
-      widget.controller.update((_) => preset);
+      widget.controller.applySample(preset);
     }
     setState(() => _onLanding = false);
   }

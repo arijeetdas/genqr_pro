@@ -344,6 +344,93 @@ class QrContent {
       .replaceAll(',', '\\,')
       .replaceAll(';', '\\;')
       .replaceAll('\n', '\\n');
+
+  /// Short human-readable summary shown in History and Bulk QR grids.
+  String get displaySummary {
+    switch (type) {
+      case QrContentType.url:
+        return url.trim();
+      case QrContentType.text:
+        return text.trim();
+      case QrContentType.wifi:
+        return wifiSsid.trim().isEmpty ? 'Wi-Fi' : wifiSsid.trim();
+      case QrContentType.email:
+        return emailTo.trim();
+      case QrContentType.phone:
+        return phone.trim();
+      case QrContentType.upi:
+        return upiPayeeName.trim().isNotEmpty ? '${upiPayeeName.trim()} (${upiId.trim()})' : upiId.trim();
+      case QrContentType.sms:
+        return smsNumber.trim();
+      case QrContentType.vcard:
+        final n = '$vcFirstName $vcLastName'.trim();
+        return n.isNotEmpty ? n : vcOrg.trim();
+    }
+  }
+
+  Map<String, dynamic> toJson() => {
+    'type': type.name,
+    'url': url,
+    'text': text,
+    'wifiSsid': wifiSsid,
+    'wifiPassword': wifiPassword,
+    'wifiSecurity': wifiSecurity.name,
+    'wifiHidden': wifiHidden,
+    'emailTo': emailTo,
+    'emailSubject': emailSubject,
+    'emailBody': emailBody,
+    'phone': phone,
+    'phoneIncludeTel': phoneIncludeTel,
+    'upiId': upiId,
+    'upiPayeeName': upiPayeeName,
+    'upiAmount': upiAmount,
+    'upiNote': upiNote,
+    'smsNumber': smsNumber,
+    'smsMessage': smsMessage,
+    'vcFirstName': vcFirstName,
+    'vcLastName': vcLastName,
+    'vcOrg': vcOrg,
+    'vcTitle': vcTitle,
+    'vcPhone': vcPhone,
+    'vcEmail': vcEmail,
+    'vcUrl': vcUrl,
+    'vcAddress': vcAddress,
+  };
+
+  factory QrContent.fromJson(Map<String, dynamic> json) => QrContent(
+    type: QrContentType.values.firstWhere(
+      (e) => e.name == json['type'],
+      orElse: () => QrContentType.url,
+    ),
+    url: (json['url'] as String?) ?? 'https://example.com',
+    text: (json['text'] as String?) ?? '',
+    wifiSsid: (json['wifiSsid'] as String?) ?? '',
+    wifiPassword: (json['wifiPassword'] as String?) ?? '',
+    wifiSecurity: WifiSecurity.values.firstWhere(
+      (e) => e.name == json['wifiSecurity'],
+      orElse: () => WifiSecurity.wpa,
+    ),
+    wifiHidden: (json['wifiHidden'] as bool?) ?? false,
+    emailTo: (json['emailTo'] as String?) ?? '',
+    emailSubject: (json['emailSubject'] as String?) ?? '',
+    emailBody: (json['emailBody'] as String?) ?? '',
+    phone: (json['phone'] as String?) ?? '',
+    phoneIncludeTel: (json['phoneIncludeTel'] as bool?) ?? true,
+    upiId: (json['upiId'] as String?) ?? '',
+    upiPayeeName: (json['upiPayeeName'] as String?) ?? '',
+    upiAmount: (json['upiAmount'] as String?) ?? '',
+    upiNote: (json['upiNote'] as String?) ?? '',
+    smsNumber: (json['smsNumber'] as String?) ?? '',
+    smsMessage: (json['smsMessage'] as String?) ?? '',
+    vcFirstName: (json['vcFirstName'] as String?) ?? '',
+    vcLastName: (json['vcLastName'] as String?) ?? '',
+    vcOrg: (json['vcOrg'] as String?) ?? '',
+    vcTitle: (json['vcTitle'] as String?) ?? '',
+    vcPhone: (json['vcPhone'] as String?) ?? '',
+    vcEmail: (json['vcEmail'] as String?) ?? '',
+    vcUrl: (json['vcUrl'] as String?) ?? '',
+    vcAddress: (json['vcAddress'] as String?) ?? '',
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -445,6 +532,29 @@ class QrFill {
 
   static ui.Color _shade(ui.Color c) => ui.Color.lerp(c, const ui.Color(0xFF000000), 0.45)!;
 
+  Map<String, dynamic> toJson() => {
+    'kind': kind.name,
+    'colors': [for (final c in stops) c.toARGB32()],
+    'angle': angle,
+  };
+
+  factory QrFill.fromJson(Map<String, dynamic> json) {
+    final k = FillKind.values.firstWhere(
+      (e) => e.name == json['kind'],
+      orElse: () => FillKind.solid,
+    );
+    final raw = (json['colors'] as List<dynamic>? ?? const [])
+        .map((e) => ui.Color((e as num).toInt()))
+        .toList();
+    if (raw.isEmpty) return const QrFill.solid(kInk);
+    if (k == FillKind.solid || raw.length == 1) return QrFill.solid(raw.first);
+    return QrFill(
+      kind: k,
+      colors: List.unmodifiable(raw),
+      angle: ((json['angle'] as num?) ?? 45).toDouble(),
+    );
+  }
+
   @override
   bool operator ==(Object other) =>
       other is QrFill &&
@@ -484,6 +594,7 @@ class QrDesignConfig {
     this.bgImageZoom = 1.0,
     this.bgImageOffsetX = 0.0,
     this.bgImageOffsetY = 0.0,
+    this.bgImageMargin = 0.0,
     this.transparentBackground = false,
     this.quietZone = 4,
     this.imageMode = ImageMode.none,
@@ -532,6 +643,9 @@ class QrDesignConfig {
   final double bgImageZoom;
   final double bgImageOffsetX;
   final double bgImageOffsetY;
+  /// Protective background cushion behind the QR matrix in modules when a
+  /// background image is active (`0.0` = off, up to `2.5`).
+  final double bgImageMargin;
   final bool transparentBackground;
 
   /// Quiet-zone margin in modules (0..8).
@@ -629,6 +743,7 @@ class QrDesignConfig {
     double? bgImageZoom,
     double? bgImageOffsetX,
     double? bgImageOffsetY,
+    double? bgImageMargin,
     bool? transparentBackground,
     int? quietZone,
     ImageMode? imageMode,
@@ -677,6 +792,7 @@ class QrDesignConfig {
       bgImageZoom: (bgImageZoom ?? this.bgImageZoom).clamp(0.5, 3.0),
       bgImageOffsetX: (bgImageOffsetX ?? this.bgImageOffsetX).clamp(-1.0, 1.0),
       bgImageOffsetY: (bgImageOffsetY ?? this.bgImageOffsetY).clamp(-1.0, 1.0),
+      bgImageMargin: (bgImageMargin ?? this.bgImageMargin).clamp(0.0, 2.5),
       transparentBackground: transparentBackground ?? this.transparentBackground,
       quietZone: (quietZone ?? this.quietZone).clamp(0, 8),
       imageMode: imageMode ?? this.imageMode,
@@ -724,6 +840,7 @@ class QrDesignConfig {
       eyePupilFill: solid(eyePupilFill),
       backgroundMode: BackgroundMode.color,
       backgroundFill: QrFill.solid(backgroundColor),
+      bgImageMargin: 0.0,
       transparentBackground: false,
       imageMode: imageMode.isPro ? ImageMode.logo : imageMode,
       logoMask: logoMask.isPro ? LogoMask.square : logoMask,
@@ -739,6 +856,122 @@ class QrDesignConfig {
       subjectShape: SubjectShape.off,
       exportSize: exportSize > 1024 ? 1024 : exportSize,
       exportFormat: ExportFormat.png,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'content': content.toJson(),
+    'ecc': ecc.name,
+    'moduleShape': moduleShape.name,
+    'eyeFrameShape': eyeFrameShape.name,
+    'eyePupilShape': eyePupilShape.name,
+    'moduleFill': moduleFill.toJson(),
+    'eyeFrameFill': eyeFrameFill.toJson(),
+    'eyePupilFill': eyePupilFill.toJson(),
+    'backgroundColor': backgroundColor.toARGB32(),
+    'backgroundMode': backgroundMode.name,
+    'backgroundFill': backgroundFill.toJson(),
+    'bgImageOpacity': bgImageOpacity,
+    'bgImageZoom': bgImageZoom,
+    'bgImageOffsetX': bgImageOffsetX,
+    'bgImageOffsetY': bgImageOffsetY,
+    'bgImageMargin': bgImageMargin,
+    'transparentBackground': transparentBackground,
+    'quietZone': quietZone,
+    'imageMode': imageMode.name,
+    'logoScale': logoScale,
+    'logoMask': logoMask.name,
+    'logoPadding': logoPadding,
+    'logoBorder': logoBorder,
+    'logoOpacity': logoOpacity,
+    'imageBrightness': imageBrightness,
+    'imageContrast': imageContrast,
+    'imageSaturation': imageSaturation,
+    'imageZoom': imageZoom,
+    'imageOffsetX': imageOffsetX,
+    'imageOffsetY': imageOffsetY,
+    'matrixStrength': matrixStrength,
+    'halftoneIntensity': halftoneIntensity,
+    'subjectShape': subjectShape.name,
+    'subjectShowOutline': subjectShowOutline,
+    'subjectX': subjectX,
+    'subjectY': subjectY,
+    'subjectWidth': subjectWidth,
+    'subjectHeight': subjectHeight,
+    'subjectSoftEdge': subjectSoftEdge,
+    'subjectDots': subjectDots,
+    'backgroundDots': backgroundDots,
+    'scanProtection': scanProtection,
+    'exportSize': exportSize,
+    'exportFormat': exportFormat.name,
+    'frameStyle': frameStyle.name,
+    'upiStandeeLabel': upiStandeeLabel,
+    'wifiLabel': wifiLabel,
+  };
+
+  factory QrDesignConfig.fromJson(Map<String, dynamic> json) {
+    T enumOf<T extends Enum>(List<T> values, Object? raw, T fallback) =>
+        values.firstWhere((e) => e.name == raw, orElse: () => fallback);
+    return QrDesignConfig(
+      content: json['content'] is Map<String, dynamic>
+          ? QrContent.fromJson(json['content'] as Map<String, dynamic>)
+          : const QrContent(),
+      ecc: enumOf(QrEcc.values, json['ecc'], QrEcc.medium),
+      moduleShape: enumOf(ModuleShape.values, json['moduleShape'], ModuleShape.square),
+      eyeFrameShape: enumOf(EyeShape.values, json['eyeFrameShape'], EyeShape.square),
+      eyePupilShape: enumOf(EyeShape.values, json['eyePupilShape'], EyeShape.square),
+      moduleFill: json['moduleFill'] is Map<String, dynamic>
+          ? QrFill.fromJson(json['moduleFill'] as Map<String, dynamic>)
+          : const QrFill.solid(kInk),
+      eyeFrameFill: json['eyeFrameFill'] is Map<String, dynamic>
+          ? QrFill.fromJson(json['eyeFrameFill'] as Map<String, dynamic>)
+          : const QrFill.solid(kInk),
+      eyePupilFill: json['eyePupilFill'] is Map<String, dynamic>
+          ? QrFill.fromJson(json['eyePupilFill'] as Map<String, dynamic>)
+          : const QrFill.solid(kInk),
+      backgroundColor: json['backgroundColor'] is num
+          ? ui.Color((json['backgroundColor'] as num).toInt())
+          : kWhite,
+      backgroundMode: enumOf(BackgroundMode.values, json['backgroundMode'], BackgroundMode.color),
+      backgroundFill: json['backgroundFill'] is Map<String, dynamic>
+          ? QrFill.fromJson(json['backgroundFill'] as Map<String, dynamic>)
+          : const QrFill(kind: FillKind.linear, colors: [kWhite, ui.Color(0xFFEAF6F6)]),
+      bgImageOpacity: ((json['bgImageOpacity'] as num?) ?? 0.35).toDouble(),
+      bgImageZoom: ((json['bgImageZoom'] as num?) ?? 1.0).toDouble(),
+      bgImageOffsetX: ((json['bgImageOffsetX'] as num?) ?? 0.0).toDouble(),
+      bgImageOffsetY: ((json['bgImageOffsetY'] as num?) ?? 0.0).toDouble(),
+      bgImageMargin: ((json['bgImageMargin'] as num?) ?? 0.0).toDouble(),
+      transparentBackground: (json['transparentBackground'] as bool?) ?? false,
+      quietZone: ((json['quietZone'] as num?) ?? 4).toInt(),
+      imageMode: enumOf(ImageMode.values, json['imageMode'], ImageMode.none),
+      logoScale: ((json['logoScale'] as num?) ?? 0.22).toDouble(),
+      logoMask: enumOf(LogoMask.values, json['logoMask'], LogoMask.square),
+      logoPadding: ((json['logoPadding'] as num?) ?? 1.0).toDouble(),
+      logoBorder: (json['logoBorder'] as bool?) ?? false,
+      logoOpacity: ((json['logoOpacity'] as num?) ?? 1.0).toDouble(),
+      imageBrightness: ((json['imageBrightness'] as num?) ?? 0).toDouble(),
+      imageContrast: ((json['imageContrast'] as num?) ?? 0).toDouble(),
+      imageSaturation: ((json['imageSaturation'] as num?) ?? 1).toDouble(),
+      imageZoom: ((json['imageZoom'] as num?) ?? 1.0).toDouble(),
+      imageOffsetX: ((json['imageOffsetX'] as num?) ?? 0.0).toDouble(),
+      imageOffsetY: ((json['imageOffsetY'] as num?) ?? 0.0).toDouble(),
+      matrixStrength: ((json['matrixStrength'] as num?) ?? 0.55).toDouble(),
+      halftoneIntensity: ((json['halftoneIntensity'] as num?) ?? 0.6).toDouble(),
+      subjectShape: enumOf(SubjectShape.values, json['subjectShape'], SubjectShape.off),
+      subjectShowOutline: (json['subjectShowOutline'] as bool?) ?? true,
+      subjectX: ((json['subjectX'] as num?) ?? 0.0).toDouble(),
+      subjectY: ((json['subjectY'] as num?) ?? 0.0).toDouble(),
+      subjectWidth: ((json['subjectWidth'] as num?) ?? 0.58).toDouble(),
+      subjectHeight: ((json['subjectHeight'] as num?) ?? 0.80).toDouble(),
+      subjectSoftEdge: ((json['subjectSoftEdge'] as num?) ?? 0.35).toDouble(),
+      subjectDots: ((json['subjectDots'] as num?) ?? 0.40).toDouble(),
+      backgroundDots: ((json['backgroundDots'] as num?) ?? 1.0).toDouble(),
+      scanProtection: ((json['scanProtection'] as num?) ?? 0.50).toDouble(),
+      exportSize: ((json['exportSize'] as num?) ?? 1024).toInt(),
+      exportFormat: enumOf(ExportFormat.values, json['exportFormat'], ExportFormat.png),
+      frameStyle: enumOf(QrFrameStyle.values, json['frameStyle'], QrFrameStyle.card),
+      upiStandeeLabel: (json['upiStandeeLabel'] as bool?) ?? false,
+      wifiLabel: (json['wifiLabel'] as bool?) ?? false,
     );
   }
 }
@@ -832,8 +1065,9 @@ class ScanSafetyReport {
     }
     if (c.backgroundMode == BackgroundMode.image &&
         !c.transparentBackground &&
+        c.bgImageMargin == 0 &&
         c.bgImageOpacity > 0.55) {
-      caution('High background image opacity may lower contrast — keep around 25–45% and test scanning.');
+      caution('High background image opacity may lower contrast — add a Code margin or lower opacity.');
     }
     if (hasImage && c.imageMode == ImageMode.logo && matrixSize != null) {
       final side = c.logoScale * matrixSize + 2 * c.logoPadding;
@@ -1058,8 +1292,38 @@ class QrStudioController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateContent(QrContent Function(QrContent c) change) =>
-      update((c) => c.copyWith(content: change(c.content)));
+  void updateContent(QrContent Function(QrContent c) change) {
+    final nextContent = change(_config.content);
+    _config = _config.copyWith(
+      content: !isPro && nextContent.type.isPro
+          ? nextContent.copyWith(type: QrContentType.url)
+          : nextContent,
+    );
+    _report = null;
+    _refreshMatrix();
+    notifyListeners();
+  }
+
+  /// Applies a curated gallery sample directly so all showcased shapes, eye
+  /// styles, gradients, and frames appear accurately in the studio.
+  void applySample(QrDesignConfig sample) {
+    var next = sample;
+    if (!isPro) {
+      next = next.copyWith(
+        content: next.content.type.isPro ? next.content.copyWith(type: QrContentType.url) : next.content,
+        exportSize: next.exportSize > 1024 ? 1024 : next.exportSize,
+        exportFormat: ExportFormat.png,
+      );
+    }
+    _image?.dispose();
+    _image = null;
+    _bgImage?.dispose();
+    _bgImage = null;
+    _config = next;
+    _report = null;
+    _refreshMatrix();
+    notifyListeners();
+  }
 
   void setBusy(bool value) {
     if (_busy == value) return;
@@ -1123,13 +1387,19 @@ class QrStudioController extends ChangeNotifier {
     update((c) => preset.apply(c, hasImage: hasImage));
   }
 
-  void resetStyle() => update(
-    (c) => QrDesignConfig(
-      content: c.content,
-      imageMode: c.imageMode,
-      exportSize: c.exportSize,
-    ),
-  );
+  /// Resets everything: content, customisation, and uploaded images.
+  void resetAll() {
+    _image?.dispose();
+    _image = null;
+    _bgImage?.dispose();
+    _bgImage = null;
+    _config = isPro ? const QrDesignConfig() : const QrDesignConfig().gatedForFreeTier();
+    _report = null;
+    _refreshMatrix();
+    notifyListeners();
+  }
+
+  void resetStyle() => resetAll();
 
   String _encodedData = '';
   QrEcc? _encodedEcc;

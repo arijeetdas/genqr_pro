@@ -188,8 +188,10 @@ class SketchButton extends StatefulWidget {
     super.key,
     required this.label,
     this.icon,
+    this.leading,
     this.onPressed,
     this.color = SketchColors.yellow,
+    this.foregroundColor,
     this.expand = false,
     this.compact = false,
     this.busy = false,
@@ -198,8 +200,10 @@ class SketchButton extends StatefulWidget {
 
   final String label;
   final IconData? icon;
+  final Widget? leading;
   final VoidCallback? onPressed;
   final Color color;
+  final Color? foregroundColor;
   final bool expand;
   final bool compact;
   final bool busy;
@@ -218,23 +222,27 @@ class _SketchButtonState extends State<SketchButton> {
   Widget build(BuildContext context) {
     final shadow = _down || !_enabled ? Offset.zero : const Offset(3, 3);
     final shift = _down ? const Offset(3, 3) : Offset.zero;
+    final fg = _enabled ? (widget.foregroundColor ?? SketchColors.ink) : SketchColors.inkSoft;
     final textStyle = Theme.of(context).textTheme.labelLarge!.copyWith(
       fontSize: widget.compact ? 12.5 : 14,
-      color: _enabled ? SketchColors.ink : SketchColors.inkSoft,
+      color: fg,
     );
+    final hasLead = widget.busy || widget.leading != null || widget.icon != null;
     final content = Row(
       mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         if (widget.busy)
-          const SizedBox(
+          SizedBox(
             width: 16,
             height: 16,
-            child: CircularProgressIndicator(strokeWidth: 2),
+            child: CircularProgressIndicator(strokeWidth: 2, color: fg),
           )
+        else if (widget.leading != null)
+          widget.leading!
         else if (widget.icon != null)
-          Icon(widget.icon, size: widget.compact ? 16 : 18, color: textStyle.color),
-        if ((widget.busy || widget.icon != null) && widget.label.isNotEmpty)
+          Icon(widget.icon, size: widget.compact ? 16 : 18, color: fg),
+        if (hasLead && widget.label.isNotEmpty)
           const SizedBox(width: 8),
         if (widget.label.isNotEmpty)
           Flexible(child: Text(widget.label, style: textStyle, overflow: TextOverflow.ellipsis)),
@@ -1361,8 +1369,14 @@ Future<void> showProUpgradeDialog(BuildContext context, {ProFeature? feature}) {
   });
 }
 
-Future<void> _openReleases(BuildContext context) async {
-  const url = AppBrand.releasesUrl;
+Future<void> _openReleases(BuildContext context) =>
+    _launchExternalUrl(context, AppBrand.releasesUrl, fallbackPrefix: 'Releases link copied');
+
+Future<void> _launchExternalUrl(
+  BuildContext context,
+  String url, {
+  String fallbackPrefix = 'Link copied',
+}) async {
   final hook = AppBrand.debugOnOpenUrl;
   if (hook != null) {
     hook(url);
@@ -1370,9 +1384,149 @@ Future<void> _openReleases(BuildContext context) async {
   }
   final opened = await openExternalUrl(url);
   if (!opened && context.mounted) {
-    await Clipboard.setData(const ClipboardData(text: url));
-    if (context.mounted) showSketchToast(context, 'Releases link copied: $url');
+    await Clipboard.setData(ClipboardData(text: url));
+    if (context.mounted) showSketchToast(context, '$fallbackPrefix: $url');
   }
+}
+
+/// Shows the app About dialog: open-source mission, capabilities, and a
+/// black sketched GitHub button linking to `git-genqr.arijeet.in`.
+Future<void> showAboutGenQrDialog(BuildContext context) {
+  return showSketchDialog<void>(context, (ctx) {
+    final theme = Theme.of(ctx).textTheme;
+    const accomplishments = [
+      '100% free & open source — no subscriptions, ads, watermarks, or tracking links.',
+      'Offline-first architecture: photos, UPI handles, and Wi-Fi keys never leave your device.',
+      'Smart Scan Check & 1-click Optimise using built-in ZXing verification.',
+      'Photo-Weave + Subject masking, 5 export frames, 4K PNG, and pure-geometry SVG.',
+      'NPCI UPI payment standee & Wi-Fi SSID label generation plus Bulk QR batches & History.',
+    ];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const GenQrLogoMark(size: 32),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${AppBrand.proName} · Open Source', style: theme.titleLarge),
+                  Text(
+                    'Offline artistic QR studio by Arijeet Das',
+                    style: theme.bodySmall!.copyWith(color: SketchColors.inkSoft),
+                  ),
+                ],
+              ),
+            ),
+            const ProStamp(label: 'FOSS'),
+          ],
+        ),
+        const SizedBox(height: 12),
+        const SketchSectionLabel('Highlights & Built-in Craft', highlight: SketchColors.yellow),
+        const SizedBox(height: 8),
+        for (final line in accomplishments)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(top: 2),
+                  child: Icon(Icons.check, size: 15, color: SketchColors.ink),
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: Text(line, style: theme.bodySmall)),
+              ],
+            ),
+          ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            SketchButton(
+              label: 'GitHub',
+              leading: const _GitHubMark(size: 16, color: Colors.white),
+              color: SketchColors.ink,
+              foregroundColor: Colors.white,
+              compact: true,
+              onPressed: () => _launchExternalUrl(
+                ctx,
+                AppBrand.githubSiteUrl,
+                fallbackPrefix: 'GitHub link copied',
+              ),
+            ),
+            SketchButton(
+              label: 'Close',
+              color: Colors.white,
+              compact: true,
+              onPressed: () => Navigator.of(ctx).pop(),
+            ),
+          ],
+        ),
+      ],
+    );
+  });
+}
+
+class _GitHubMark extends StatelessWidget {
+  const _GitHubMark({required this.size, required this.color});
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: size,
+    height: size,
+    child: CustomPaint(painter: _GitHubMarkPainter(color)),
+  );
+}
+
+class _GitHubMarkPainter extends CustomPainter {
+  const _GitHubMarkPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24.0;
+    final p = Path()
+      ..moveTo(12 * s, 1.5 * s)
+      ..cubicTo(6.1 * s, 1.5 * s, 1.5 * s, 6.2 * s, 1.5 * s, 12.1 * s)
+      ..cubicTo(1.5 * s, 16.8 * s, 4.5 * s, 20.8 * s, 8.7 * s, 22.2 * s)
+      ..cubicTo(9.2 * s, 22.3 * s, 9.4 * s, 22.0 * s, 9.4 * s, 21.7 * s)
+      ..lineTo(9.4 * s, 19.9 * s)
+      ..cubicTo(6.5 * s, 20.5 * s, 5.9 * s, 18.6 * s, 5.9 * s, 18.6 * s)
+      ..cubicTo(5.4 * s, 17.4 * s, 4.7 * s, 17.1 * s, 4.7 * s, 17.1 * s)
+      ..cubicTo(3.8 * s, 16.5 * s, 4.8 * s, 16.5 * s, 4.8 * s, 16.5 * s)
+      ..cubicTo(5.8 * s, 16.6 * s, 6.4 * s, 17.6 * s, 6.4 * s, 17.6 * s)
+      ..cubicTo(7.3 * s, 19.2 * s, 8.8 * s, 18.7 * s, 9.4 * s, 18.4 * s)
+      ..cubicTo(9.5 * s, 17.7 * s, 9.8 * s, 17.2 * s, 10.1 * s, 17.0 * s)
+      ..cubicTo(7.8 * s, 16.7 * s, 5.3 * s, 15.8 * s, 5.3 * s, 11.7 * s)
+      ..cubicTo(5.3 * s, 10.5 * s, 5.7 * s, 9.6 * s, 6.4 * s, 8.9 * s)
+      ..cubicTo(6.3 * s, 8.6 * s, 5.9 * s, 7.5 * s, 6.5 * s, 6.0 * s)
+      ..cubicTo(6.5 * s, 6.0 * s, 7.4 * s, 5.7 * s, 9.4 * s, 7.1 * s)
+      ..cubicTo(10.3 * s, 6.8 * s, 11.1 * s, 6.7 * s, 12.0 * s, 6.7 * s)
+      ..cubicTo(12.9 * s, 6.7 * s, 13.7 * s, 6.8 * s, 14.6 * s, 7.1 * s)
+      ..cubicTo(16.6 * s, 5.7 * s, 17.5 * s, 6.0 * s, 17.5 * s, 6.0 * s)
+      ..cubicTo(18.1 * s, 7.5 * s, 17.7 * s, 8.6 * s, 17.6 * s, 8.9 * s)
+      ..cubicTo(18.3 * s, 9.6 * s, 18.7 * s, 10.5 * s, 18.7 * s, 11.7 * s)
+      ..cubicTo(18.7 * s, 15.8 * s, 16.2 * s, 16.7 * s, 13.9 * s, 17.0 * s)
+      ..cubicTo(14.3 * s, 17.3 * s, 14.6 * s, 18.0 * s, 14.6 * s, 19.0 * s)
+      ..lineTo(14.6 * s, 21.7 * s)
+      ..cubicTo(14.6 * s, 22.0 * s, 14.8 * s, 22.3 * s, 15.3 * s, 22.2 * s)
+      ..cubicTo(19.5 * s, 20.8 * s, 22.5 * s, 16.8 * s, 22.5 * s, 12.1 * s)
+      ..cubicTo(22.5 * s, 6.2 * s, 17.9 * s, 1.5 * s, 12 * s, 1.5 * s)
+      ..close();
+    canvas.drawPath(p, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_GitHubMarkPainter old) => old.color != color;
 }
 
 class _PlatformBadge extends StatelessWidget {
@@ -1507,22 +1661,37 @@ class _LogoPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final u = size.width / 9;
     final ink = Paint()..color = SketchColors.ink;
-    void eye(double x, double y) {
+    void eye(double x, double y, {bool accentPupil = false}) {
       final o = Rect.fromLTWH(x * u, y * u, 3 * u, 3 * u);
       final path = Path()
         ..fillType = PathFillType.evenOdd
         ..addRRect(RRect.fromRectAndRadius(o, Radius.circular(u * 0.6)))
         ..addRect(o.deflate(u * 0.6));
       canvas.drawPath(path, ink);
-      canvas.drawRect(o.deflate(u * 1.05), ink);
+      canvas.drawRect(
+        o.deflate(u * 1.05),
+        accentPupil ? (Paint()..color = SketchColors.coral) : ink,
+      );
     }
 
     eye(1.2, 1.2);
-    eye(4.8, 1.2);
+    eye(4.8, 1.2, accentPupil: true);
     eye(1.2, 4.8);
-    for (final (x, y) in [(5.0, 5.0), (6.4, 5.6), (5.6, 6.6), (7.0, 7.0), (4.9, 7.2)]) {
-      canvas.drawCircle(Offset(x * u + u * 0.5, y * u + u * 0.5), u * 0.45, ink);
+    // Clean, non-overlapping bottom-right modules + signature 4-point sparkle.
+    for (final (x, y) in [(5.25, 5.25), (6.95, 5.25), (5.25, 6.95)]) {
+      canvas.drawCircle(Offset(x * u + u * 0.4, y * u + u * 0.4), u * 0.42, ink);
     }
+    final sx = 6.95 * u + u * 0.4;
+    final sy = 6.95 * u + u * 0.4;
+    final sr = u * 0.88;
+    final sp = Path()
+      ..moveTo(sx, sy - sr)
+      ..quadraticBezierTo(sx + sr * 0.14, sy - sr * 0.14, sx + sr, sy)
+      ..quadraticBezierTo(sx + sr * 0.14, sy + sr * 0.14, sx, sy + sr)
+      ..quadraticBezierTo(sx - sr * 0.14, sy + sr * 0.14, sx - sr, sy)
+      ..quadraticBezierTo(sx - sr * 0.14, sy - sr * 0.14, sx, sy - sr)
+      ..close();
+    canvas.drawPath(sp, ink);
   }
 
   @override

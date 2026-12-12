@@ -388,6 +388,13 @@ class QrArtRenderer {
     );
   }
 
+  /// Cushion rectangle behind the QR matrix when a background image margin is enabled.
+  Rect? bgMarginRect(QrLayout l, Rect cardRect) {
+    if (!showBgImage || config.bgImageMargin <= 0) return null;
+    final pad = l.m * config.bgImageMargin;
+    return l.matrixRect.inflate(pad).intersect(cardRect);
+  }
+
   void buildMask(ShapeSink s, Rect r, LogoMask mask) {
     switch (mask) {
       case LogoMask.square:
@@ -703,6 +710,13 @@ class QrArtRenderer {
           offsetX: config.bgImageOffsetX,
           offsetY: config.bgImageOffsetY,
         );
+        final margin = bgMarginRect(l, cardRect);
+        if (margin != null) {
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(margin, Radius.circular(l.m * 0.45)),
+            Paint()..color = config.lightColor,
+          );
+        }
       }
     }
 

@@ -35,3 +35,37 @@ Future<String> saveBytes(
   }
   return 'Saved to ${file.path}';
 }
+
+/// Writes multiple files into `GenQR/` and shares them together on mobile.
+Future<String> saveMultipleBytes(
+  List<({Uint8List bytes, String fileName, String mimeType})> items, {
+  ui.Rect? shareOrigin,
+}) async {
+  if (items.isEmpty) return 'Nothing to save';
+  final docs = await getApplicationDocumentsDirectory();
+  final dir = Directory('${docs.path}${Platform.pathSeparator}GenQR');
+  if (!dir.existsSync()) dir.createSync(recursive: true);
+
+  final xFiles = <XFile>[];
+  for (final item in items) {
+    final file = File('${dir.path}${Platform.pathSeparator}${item.fileName}');
+    await file.writeAsBytes(item.bytes, flush: true);
+    xFiles.add(XFile(file.path, mimeType: item.mimeType, name: item.fileName));
+  }
+
+  if (Platform.isAndroid || Platform.isIOS) {
+    final result = await SharePlus.instance.share(
+      ShareParams(
+        files: xFiles,
+        title: '${items.length} QR codes',
+        sharePositionOrigin: shareOrigin,
+      ),
+    );
+    return switch (result.status) {
+      ShareResultStatus.success => 'Shared ${items.length} QR codes',
+      ShareResultStatus.dismissed => 'Saved ${items.length} QR codes (share dismissed)',
+      ShareResultStatus.unavailable => 'Saved ${items.length} QR codes',
+    };
+  }
+  return 'Saved ${items.length} QR codes to ${dir.path}';
+}

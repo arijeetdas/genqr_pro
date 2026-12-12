@@ -299,8 +299,10 @@ void main() {
     await tester.tap(find.text('ABOUT'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('ABOUT — THE PROJECT'), findsOneWidget);
+    // Only the bottom bar toggle shows CLOSE × (none inside the About popover).
+    expect(find.text('CLOSE ×'), findsOneWidget);
 
-    await tester.tap(find.text('CLOSE ×').last);
+    await tester.tap(find.text('CLOSE ×'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('ABOUT — THE PROJECT'), findsNothing);
 
@@ -319,5 +321,172 @@ void main() {
 
     expect(controller.config.content.type, QrContentType.upi);
     expect(controller.config.frameStyle, QrFrameStyle.sketch);
+
+    // Selecting a showcase card on the free web tier preserves shapes and gradients too.
+    final cSample = await pumpLanding(const Size(1366, 860));
+    await tester.tap(find.bySemanticsLabel('Try Liquid Mint QR style in studio'));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(cSample.config.moduleShape, ModuleShape.liquid);
+    expect(cSample.config.moduleFill.isGradient, isTrue);
+    expect(cSample.config.frameStyle, QrFrameStyle.stamp);
+  });
+
+  testWidgets('Smart Scan Check verifies, optimises unreadable QRs, and supports Random export name', (tester) async {
+    final c = await pumpStudio(tester, pro: true, size: const Size(1280, 900));
+    c.update(
+      (x) => x.copyWith(
+        moduleFill: const QrFill.solid(Color(0xFFF2F2F2)),
+        eyeFrameFill: const QrFill.solid(Color(0xFFF2F2F2)),
+        eyePupilFill: const QrFill.solid(Color(0xFFF2F2F2)),
+        backgroundColor: kWhite,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Export'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save & share PNG'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Check Scan Safety'), findsOneWidget);
+    expect(find.text('Save Anyway'), findsOneWidget);
+
+    await tester.tap(find.text('Check Scan Safety'));
+    await tester.pump();
+    for (var i = 0; i < 20 && find.text('Optimise QR').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('Optimise QR'), findsOneWidget);
+
+    await tester.tap(find.text('Optimise QR'));
+    await tester.pump();
+    for (var i = 0; i < 30 && find.text('Continue to Save').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('Continue to Save'), findsOneWidget);
+
+    await tester.tap(find.text('Continue to Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Name your export'), findsOneWidget);
+    await tester.tap(find.text('Random'));
+    await tester.pump();
+    final nameField = tester.widget<TextField>(find.byType(TextField).last);
+    expect(nameField.controller!.text, startsWith('GenQR-'));
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('Free tier locks Smart Check, History, Bulk QR; About opens GitHub link; Reset resets all', (tester) async {
+    final opened = <String>[];
+    AppBrand.debugOnOpenUrl = opened.add;
+
+    final c = await pumpStudio(tester, pro: false, size: const Size(1280, 900));
+    await tester.enterText(find.byType(TextField).first, 'https://custom-reset-check.dev');
+    await tester.pump();
+    expect(c.config.content.url, 'https://custom-reset-check.dev');
+
+    // Sketched Reset button clears content & customisation back to defaults.
+    await tester.tap(find.byTooltip('Reset everything'));
+    await tester.pumpAndSettle();
+    expect(c.config.content.url, 'https://example.com');
+    expect(tester.widget<TextField>(find.byType(TextField).first).controller!.text, 'https://example.com');
+
+    // Free Export check locks Check Scan Safety behind Pro upgrade dialog.
+    await tester.tap(find.text('Export'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save & share PNG'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check Scan Safety'));
+    await tester.pumpAndSettle();
+    expect(find.text('Smart scan check & auto-optimise'), findsWidgets);
+    await tester.tap(find.text('Got it'));
+    await tester.pumpAndSettle();
+
+    // Three-dots menu: History locked, About opens FOSS + sketched GitHub button.
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved QR history'), findsWidgets);
+    await tester.tap(find.text('Got it'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('About'));
+    await tester.pumpAndSettle();
+    expect(find.text('FOSS'), findsOneWidget);
+    await tester.tap(find.text('GitHub'));
+    await tester.pump();
+    expect(opened, ['https://git-genqr.arijeet.in']);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('Pro menu opens History and Bulk QR wizard + bg image margin slider works', (tester) async {
+    final c = await pumpStudio(tester, pro: true, size: const Size(1280, 900));
+    final bytes = await tester.runAsync(() => syntheticPhoto(size: 200));
+    await tester.runAsync(() => c.setBgImageBytes(bytes!));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Image'));
+    await tester.pumpAndSettle();
+    final marginToggle = find.text('Code margin');
+    await tester.ensureVisible(marginToggle);
+    await tester.tap(marginToggle);
+    await tester.pumpAndSettle();
+    expect(c.config.bgImageMargin, greaterThan(0));
+    expect(find.text('Margin thickness'), findsOneWidget);
+
+    // Open History from three-dots menu.
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('History'));
+    await tester.pump(const Duration(milliseconds: 160));
+    for (var i = 0; i < 20 && find.text('No saved QR exports yet').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('History'), findsWidgets);
+    await tester.tap(find.byTooltip('Back to studio'));
+    await tester.pumpAndSettle();
+
+    // Walk Bulk QR wizard Setup -> Details -> Style -> Grid.
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bulk QR'));
+    await tester.pumpAndSettle();
+    expect(find.text('HOW MANY QR CODES?'), findsOneWidget);
+    await tester.tap(find.text('3 codes'));
+    await tester.pump();
+    await tester.tap(find.text('Next: Enter details'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Preview #1'));
+    await tester.pumpAndSettle();
+    expect(find.text('PREVIEW · QR #1'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close).last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Next: Style all'));
+    await tester.pumpAndSettle();
+    expect(find.text('STYLE APPLIED TO ALL 3 CODES'), findsOneWidget);
+
+    await tester.tap(find.text('Next: Review grid'));
+    await tester.pumpAndSettle();
+    expect(find.text('#1'), findsOneWidget);
+    expect(find.text('#3'), findsOneWidget);
+
+    await tester.tap(find.text('#2'));
+    await tester.pumpAndSettle();
+    expect(find.text('EDIT QR #2'), findsOneWidget);
+    await tester.tap(find.text('Save #2'));
+    await tester.pumpAndSettle();
   });
 }

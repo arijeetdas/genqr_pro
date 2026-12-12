@@ -22,7 +22,13 @@ enum ProFeature {
   highResExport('2048 & 4096 px exports', 'Print-ready high-resolution PNG.'),
   svgExport('SVG vector export', 'Infinitely scalable vector output.'),
   presets('Artistic presets', 'One-tap offline style presets.'),
-  extraContentTypes('vCard & SMS codes', 'Contact cards and pre-filled SMS.');
+  extraContentTypes('vCard & SMS codes', 'Contact cards and pre-filled SMS.'),
+  smartScanCheck(
+    'Smart scan check & auto-optimise',
+    'Scans exported QR pixels to verify your payload and optimise readability in one click.',
+  ),
+  history('Saved QR history', 'View, re-save, multi-select, and manage your saved single and batch exports.'),
+  bulkQr('Bulk QR generator', 'Generate, edit, and name batches of QR codes in one guided flow.');
 
   const ProFeature(this.label, this.description);
 
@@ -63,6 +69,7 @@ abstract final class AppBrand {
   static const String proName = 'GenQR Pro';
 
   static const String releasesUrl = 'https://github.com/arijeetdas/genqr_pro/releases';
+  static const String githubSiteUrl = 'https://git-genqr.arijeet.in';
 
   /// Test hook: intercepts external URL launches when non-null.
   static void Function(String url)? debugOnOpenUrl;

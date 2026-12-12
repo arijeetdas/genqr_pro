@@ -260,7 +260,6 @@ class _LandingScreenState extends State<LandingScreen> with TickerProviderStateM
                           bottom: 64,
                           left: compact ? 16 : null,
                           child: _AboutPopover(
-                            onClose: () => setState(() => _aboutOpen = false),
                             onMakeYours: () => widget.onEnter(null),
                           ),
                         ),
@@ -739,9 +738,8 @@ class _BottomBar extends StatelessWidget {
 }
 
 class _AboutPopover extends StatelessWidget {
-  const _AboutPopover({required this.onClose, required this.onMakeYours});
+  const _AboutPopover({required this.onMakeYours});
 
-  final VoidCallback onClose;
   final VoidCallback onMakeYours;
 
   @override
@@ -757,39 +755,14 @@ class _AboutPopover extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'ABOUT — THE PROJECT',
-                    style: SketchFonts.monoStyle.copyWith(
-                      color: SketchColors.yellow,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.7,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Semantics(
-                  button: true,
-                  label: 'Close about panel',
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: onClose,
-                      child: Text(
-                        'CLOSE ×',
-                        style: SketchFonts.monoStyle.copyWith(
-                          color: SketchColors.paper,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+            Text(
+              'ABOUT — THE PROJECT',
+              style: SketchFonts.monoStyle.copyWith(
+                color: SketchColors.yellow,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.7,
+              ),
             ),
             const SizedBox(height: 12),
             Text(

@@ -133,6 +133,13 @@ abstract final class QrExporter {
           'preserveAspectRatio="none" opacity="${n(config.bgImageOpacity)}" '
           'href="data:image/png;base64,$bgPng"/>',
         );
+        final margin = renderer.bgMarginRect(l, cardRect);
+        if (margin != null) {
+          body.write(
+            '<rect x="${n(margin.left)}" y="${n(margin.top)}" width="${n(margin.width)}" '
+            'height="${n(margin.height)}" rx="${n(l.m * 0.45)}" fill="${_hex(config.lightColor.toARGB32())}"/>',
+          );
+        }
       }
     }
 
@@ -302,17 +309,51 @@ abstract final class QrExporter {
     return out.toString();
   }
 
-  /// Renders the requested format.
+  /// Strips path separators / invalid filename characters and any trailing `.png`/`.svg`.
+  static String sanitizeBaseName(String raw, {String fallback = 'GenQR'}) {
+    var s = raw.trim().replaceAll(RegExp(r'\.(png|svg)$', caseSensitive: false), '');
+    s = s.replaceAll(RegExp(r'[\\/:*?"<>|]+'), '-').replaceAll(RegExp(r'\s+'), '-');
+    s = s.replaceAll(RegExp(r'^-+|-+$'), '');
+    return s.isEmpty ? fallback : s;
+  }
+
+  /// Generates a memorable random GenQR name (e.g. `GenQR-Mint-4821`).
+  static String randomName({String prefix = 'GenQR'}) {
+    const words = [
+      'Sketch',
+      'Mint',
+      'Coral',
+      'Liquid',
+      'Stamp',
+      'Ticket',
+      'Weave',
+      'Pixel',
+      'Blueprint',
+      'Ink',
+      'Standee',
+      'Draft',
+    ];
+    final rng = math.Random();
+    final word = words[rng.nextInt(words.length)];
+    final num = 1000 + rng.nextInt(9000);
+    return '$prefix-$word-$num';
+  }
+
+  /// Renders the requested format. When [fileName] is supplied (without or with
+  /// extension), it becomes `<sanitized>.<ext>`.
   static Future<QrExportFile> export({
     required QrDesignConfig config,
     required QrMatrix matrix,
     QrSourceImage? image,
     QrSourceImage? bgImage,
+    String? fileName,
   }) async {
     final stamp = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
-    final base = 'genqr_${stamp.year}${two(stamp.month)}${two(stamp.day)}_'
+    final defaultBase = 'genqr_${stamp.year}${two(stamp.month)}${two(stamp.day)}_'
         '${two(stamp.hour)}${two(stamp.minute)}${two(stamp.second)}';
+    final hasCustom = fileName != null && fileName.trim().isNotEmpty;
+    final base = hasCustom ? sanitizeBaseName(fileName) : defaultBase;
     switch (config.exportFormat) {
       case ExportFormat.png:
         final bytes = await renderPng(
@@ -322,7 +363,8 @@ abstract final class QrExporter {
           bgImage: bgImage,
           size: config.exportSize,
         );
-        return QrExportFile(bytes: bytes, fileName: '${base}_${config.exportSize}.png', mimeType: 'image/png');
+        final outName = hasCustom ? '$base.png' : '${base}_${config.exportSize}.png';
+        return QrExportFile(bytes: bytes, fileName: outName, mimeType: 'image/png');
       case ExportFormat.svg:
         final svg = await buildSvg(
           config: config,
@@ -343,6 +385,18 @@ abstract final class QrExporter {
   /// Returns a human-readable status line.
   static Future<String> saveOrShare(QrExportFile file, {ui.Rect? shareOrigin}) =>
       saver.saveBytes(file.bytes, file.fileName, file.mimeType, shareOrigin: shareOrigin);
+
+  /// Saves/shares a batch of exported files together.
+  static Future<String> saveOrShareMultiple(
+    List<QrExportFile> files, {
+    ui.Rect? shareOrigin,
+  }) =>
+      saver.saveMultipleBytes(
+        [
+          for (final f in files) (bytes: f.bytes, fileName: f.fileName, mimeType: f.mimeType),
+        ],
+        shareOrigin: shareOrigin,
+      );
 
   static String _hex(int argb) =>
       '#${(argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';

@@ -1,132 +1,202 @@
 <p align="center">
-  <img src="web/favicon.png" width="76" alt="GenQR Logo" />
+  <img src="docs/banner.png" width="100%" alt="GenQR Pro — Offline Artistic QR Studio Banner" />
 </p>
 
-<h1 align="center">GenQR &amp; GenQR Pro</h1>
+<h1 align="center">
+  <img src="web/icons/Icon-512.png" width="48" valign="middle" alt="GenQR Pro Logo" />
+  &nbsp;GenQR &amp; GenQR Pro
+</h1>
 
 <p align="center">
-  <strong>Offline-first artistic QR code studio with a hand-drawn drafting-table UI.</strong><br/>
-  Essential free studio on the <strong>Web (GenQR)</strong> · Full Pro studio unlocked <strong>for free</strong> on <strong>Android &amp; iOS (GenQR Pro)</strong>.
+  <strong>An offline-first, open-source artistic QR studio with a hand-drawn drafting-table UI.</strong><br/>
+  ✨ Free essential studio &amp; interactive gallery on the <strong>Web (GenQR)</strong> · 🚀 Full Pro suite unlocked <strong>100% free</strong> on <strong>Android &amp; iOS (GenQR Pro)</strong>.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Flutter-Web%20%7C%20Android%20%7C%20iOS-4ECDC4?style=for-the-badge&logo=flutter&logoColor=1E1E1E" alt="Flutter Cross-Platform" />
   <img src="https://img.shields.io/badge/Android%20%26%20iOS-Pro%20Unlocked%20Free-FFE66D?style=for-the-badge" alt="Pro Unlocked Free on Mobile" />
   <img src="https://img.shields.io/badge/100%25-Offline%20%26%20No%20Tracking-FF6B6B?style=for-the-badge" alt="100% Offline" />
+  <img src="https://img.shields.io/badge/ZXing-Smart%20Scan%20Check-2EE59D?style=for-the-badge" alt="Built-in ZXing Smart Check" />
+  <img src="https://img.shields.io/badge/Builds-arm64--v8a%20Signed%20APK%20%7C%20Unsigned%20IPA-1E1E1E?style=for-the-badge" alt="Platform Builds" />
+</p>
+
+<p align="center">
+  <a href="https://git-genqr.arijeet.in"><strong>🌐 Project Home / Repo</strong></a> ·
+  <a href="https://github.com/arijeetdas/genqr_pro/releases"><strong>📦 Releases</strong></a> ·
+  <a href="https://github.com/arijeetdas/genqr_pro/issues"><strong>🐛 Report Issue</strong></a> ·
+  <a href="https://github.com/arijeetdas/genqr_pro/stargazers"><strong>⭐ Star Repo</strong></a>
 </p>
 
 ---
 
-## Why GenQR Pro? (What Similar Tools Lack)
+## 💡 Why I Built GenQR Pro — Developer's Note
 
-Most QR generators either lock vector/high-res exports behind recurring paywalls, upload your images to a remote server, inject tracking short-links, or limit you to one aesthetic trick. **GenQR Pro** combines a visual photo-weave engine, vector geometry studio, payment/Wi-Fi standee cards, and real-time scannability diagnostics—completely **offline** and **free**.
+> *"A simple QR code shouldn't cost a monthly subscription, leak your personal links, or turn blurry the moment you print it."* — **Arijeet Das**
 
-| Capability | Typical Free / Visual QR Tools | GenQR (Web) &amp; GenQR Pro (Mobile) |
-| :--- | :--- | :--- |
-| **Privacy &amp; Links** | Server-side uploads, tracking redirects, or dynamic-link lock-in | **100% client-side &amp; offline** — direct payloads, zero servers, zero watermarks |
-| **Vector Export** | Raster PNG only (even in visual photo-QR studios) | **True pure-geometry SVG vector** + up to **4096 px PNG** (Pro) |
-| **Photo-Weave + Subject Art** | Fixed grid strength with no subject protection | **3×3 luminance-pushed Pixel &amp; Halftone weave**, **Ellipse/Rectangle Subject masking**, draggable outline, Soft edge, dot weights &amp; **Scan protection** |
-| **Image &amp; Background Studio** | Basic logo overlay or single background color | **Foreground Zoom/Pan/Tone**, **Center Logo masks &amp; cutout padding**, plus **Background Color, Multi-Stop Gradient, or Background Image** |
-| **Export Frames** | Plain square or single stamp edge | **5 frames:** `Card`, `Rounded`, `Stamp` (perforated), `Ticket` (notched), and `Sketch` (double-rule + shadow) |
-| **UPI &amp; Wi-Fi Standees** | Plain URL/text encoding only | **NPCI `upi://pay` mode** (`pa`/`pn`/`am`/`tn`, quick ₹ chips, auto ECC H, **Payment Card / Standee Label**) &amp; **Wi-Fi SSID card label** |
-| **Dialer Compatibility** | Hardcodes `tel:` (which some dialers T9-convert to `835`) | Optional **`Include tel: prefix`** toggle on Phone codes |
-| **Scan Safety** | No contrast validation | **Live WCAG contrast meter**, inversion alerts, UPI contrast guardrails, and logo/subject coverage warnings |
-| **Platform Icons** | Static PNG launcher icons | **Android 13+ Material You (Monet) vector `<monochrome>` adaptive icon** &amp; **iOS 18+ Light / Dark / Tinted** icons |
+I built **GenQR Pro** out of frustration with everyday QR tools across the web and app stores. Almost every generator either locks crisp vector/high-resolution downloads behind recurring paywalls, embeds tracking short-links inside "dynamic" codes, asks you to upload personal photos and Wi-Fi passwords to third-party servers, or forces generic black-and-white squares that lack personality. Even when artistic QR studios exist, most export low-res PNGs only, skip real scannability checks, or ignore regional standards like India's NPCI UPI payments and dialer-safe phone payloads.
+
+**GenQR Pro** is my answer to that: a fast, privacy-first creative studio crafted in Flutter with a distinctive hand-drawn drafting-table feel. Everything—from matrix encoding, **Photo-Weave** pixel weaving, **SVG** geometry, **Bulk QR** batches, and **ZXing** scan verification—runs **100% offline on your device**. All Pro capabilities remain **completely free, ad-free, watermark-free, and open source** for everyone on Android and iOS, alongside a streamlined free browser studio on the web.
 
 ---
 
-## Web Studio Screenshots (Chrome)
+## 🆚 Why GenQR Pro? (What Similar Tools Lack)
+
+| Capability | Typical Free / Visual QR Tools | GenQR (Web) &amp; GenQR Pro (Mobile) |
+| :--- | :--- | :--- |
+| 🔒 **Privacy &amp; Payloads** | Remote image uploads, forced tracking redirects, paywalls | **100% client-side &amp; offline** — direct payloads, zero servers, zero watermarks |
+| 🔍 **Smart Scan Check &amp; Auto-Optimise** | Blind exports without scanning or broken contrast warnings | **Built-in pure-Dart ZXing scanner** verifies exported pixels + **one-click `Optimise QR`** preserves style while guaranteeing readability |
+| 📐 **Vector &amp; Print Export** | Raster PNG only (even in visual photo-QR studios) | **Pure-geometry `SVG` vectors** + up to **4096 px `PNG`**, custom names &amp; **Random** name button |
+| 🖼️ **Photo-Weave + Subject Art** | Fixed grid distortion that blurs faces or logos | **3×3 luminance-pushed Pixel &amp; Halftone weave**, **Ellipse/Rectangle Subject** masking, draggable outline, soft edge &amp; scan protection |
+| 🌄 **Backgrounds &amp; Code Margin** | Plain white card or unreadable full-bleed background images | **Background Color, Multi-Stop Gradient, or Image** with Zoom/Pan/Opacity + adjustable **Code margin thickness** |
+| 🗂️ **Bulk QR &amp; Batch History** | Single code at a time or expensive SaaS plans | Guided **4-step Bulk QR flow** (individual entry, #1 preview, shared style, interactive per-card grid edit) + **grouped History** with multi-select delete |
+| 🏷️ **5 Printable Export Frames** | Plain square or a single edge style | **`Card`**, **`Rounded`**, **`Stamp`** (perforated), **`Ticket`** (notched), and **`Sketch`** (double-rule + offset shadow) |
+| 💸 **NPCI UPI &amp; 📶 Wi-Fi Cards** | Basic URL/text fields only | **`upi://pay` standee** (quick ₹ chips, ECC `H` lock, **Payment Card / Standee Label**) &amp; **Wi-Fi SSID card label** |
+| 📞 **Dialer Compatibility** | Hardcodes `tel:` (often T9-converted by dialers) | Optional **`Include tel: prefix`** toggle on Phone codes |
+| 📱 **Native Adaptive Icons** | Legacy static PNG launcher icons | **Android 13+ Material You (Monet) vector `<monochrome>`** icon &amp; **iOS 18+ Light / Dark / Tinted** icons |
+
+---
+
+## 🌀 Interactive Web Landing Gallery
+
+Before entering the editor on the Web, **GenQR** welcomes visitors with a smooth, GPU-cached **3D Spiral &amp; Orbit gallery** of 12 real, scannable sample QR cards (`Draft bold QR codes with soul.`):
+
+- 🔄 Switch smoothly between **SPIRAL** and **ORBIT** layouts, or **scroll / drag** to spin through styles.
+- 📖 Toggle **`ABOUT`** at the bottom bar for project details or **`GET PRO APP`** for direct mobile release links.
+- 🎨 Click any floating sample card (**`TRY STYLE`**) to import its **exact shapes, custom finder eyes, multi-stop gradients, frames, and payload** straight into the studio—or hit **`Enter Studio`** to start from scratch.
+
+---
+
+## 📸 Visual Studio Showcase
 
 <table>
   <tr>
     <td width="50%">
       <img src="docs/screenshots/web-home.png" alt="GenQR Web Home Studio" />
-      <p align="center"><sub><strong>Home Studio:</strong> Non-scrollable auto-fitting preview + live WCAG scan-safe meter</sub></p>
+      <p align="center"><sub><strong>🏠 Drafting-Table Studio:</strong> Auto-fitting live canvas + real-time WCAG scan-safe meter</sub></p>
     </td>
     <td width="50%">
       <img src="docs/screenshots/upi-standee-stamp.png" alt="UPI Standee Card with Stamp Frame" />
-      <p align="center"><sub><strong>NPCI UPI Payment Mode:</strong> Quick ₹ chips, ECC H lock, Standee Label &amp; Stamp frame</sub></p>
+      <p align="center"><sub><strong>💸 NPCI UPI Payment Mode:</strong> Quick ₹ chips, ECC H lock, Standee Label &amp; Stamp frame</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <img src="docs/screenshots/wifi-ssid-ticket.png" alt="Wi-Fi SSID Card with Ticket Frame" />
-      <p align="center"><sub><strong>Wi-Fi SSID Label &amp; Ticket Frame:</strong> Clean network badge beneath the QR</sub></p>
+      <p align="center"><sub><strong>📶 Wi-Fi SSID Label &amp; Ticket Frame:</strong> Clean network badge rendered cleanly beneath the code</sub></p>
     </td>
     <td width="50%">
       <img src="docs/screenshots/color-scannability.png" alt="Color Tab and Scannability Meter" />
-      <p align="center"><sub><strong>Color &amp; Scan Safety:</strong> Live contrast ratio updates as ink/background change</sub></p>
+      <p align="center"><sub><strong>🎨 Color &amp; Scan Safety:</strong> Instant contrast telemetry &amp; warnings as palette stops change</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <img src="docs/screenshots/image-background.png" alt="Image and Background Mode Controls" />
-      <p align="center"><sub><strong>Image &amp; Background Studio:</strong> Foreground logo/weave + Background Color/Gradient/Image</sub></p>
+      <p align="center"><sub><strong>🖼️ Image &amp; Background Studio:</strong> Photo-Weave, Subject outline, and Background Color/Gradient/Image + Margin</sub></p>
     </td>
     <td width="50%">
       <img src="docs/screenshots/pro-dialog.png" alt="Get GenQR Pro Dialog in Web Version" />
-      <p align="center"><sub><strong>GenQR Pro Popup:</strong> Direct links to Android &amp; iOS builds on GitHub Releases</sub></p>
+      <p align="center"><sub><strong>🔓 Pro Feature Prompt:</strong> Transparent comparison &amp; direct links to free Android and iOS builds</sub></p>
     </td>
   </tr>
 </table>
 
 ---
 
-## GenQR Pro — Unlocked Free on Android &amp; iOS
+## 🔓 GenQR Pro — Unlocked Free on Android &amp; iOS
 
-Every locked Pro capability in the web edition is **completely unlocked for free** in the native **GenQR Pro** mobile builds:
+Every Pro capability shown locked on the web edition is **completely unlocked for free** in the native **GenQR Pro** Android and iOS apps:
 
 <p align="center">
   <img src="docs/screenshots/pro-features-free.png" alt="GenQR Pro Features Unlocked Free on Android and iOS" />
 </p>
 
-### Full Feature Breakdown
+---
 
-- **Content Modes**
-  - **Free (Web &amp; Mobile):** `URL` (auto-scheme), `Text`, `Wi-Fi` (WPA/WPA2, WEP, None, hidden network, optional SSID footer card), `Email`, `Phone` (with optional `Include tel: prefix` toggle), and **NPCI Standard `UPI`** (`pa`, `pn`, `am`, `tn`, `Open` / `₹100` / `₹500` / `₹1000` chips, auto ECC `H`, high-contrast guardrails, and **Payment Card / Standee Label**).
-  - **Pro (Android &amp; iOS):** `SMS` (`SMSTO:`) and `Contact` (`vCard 3.0`).
-- **Geometry &amp; Styles**
-  - **Modules:** `Square`, `Rounded` (free) · `Dots`, `Diamond`, `Liquid` (corner-filleted), `Micro-Dot` halftone (Pro).
-  - **Finder Eyes (independent outer frame &amp; inner pupil):** `Square`, `Rounded` (free) · `Circle`, `Leaf`, `Double-Ink` (Pro).
-  - **7 Offline Artistic Presets (Pro):** *Ink &amp; Paper*, *Blueprint*, *Coral Pop*, *Liquid Mint*, *Midnight Leaf*, *Double Ink*, *Halftone Photo*.
-- **Image, Photo-Weave &amp; Subject Studio**
-  - **Center Logo:** Scale (`10%–30%`), Square/Rounded/Circle masks, cutout padding, opacity, ink border, plus foreground Zoom (`0.50×–3.00×`), Position X/Y, Brightness, Contrast &amp; Saturation.
-  - **Photo-Weave (Pro):** 3×3 sub-module mosaic (`Pixels` or `Halftone dots`) keeping finder, timing, alignment, format &amp; version zones crisp and pinning ECC to `H`.
-  - **Subject Masking (Pro):** Mark an `Ellipse` or `Rectangle` focal area (or `Off`), toggle the **preview-only draggable outline**, and tune Position (`Horizontal`/`Vertical`), Size (`Width`/`Height`/`Soft edge`), and Dots (`On the subject`, `On the background`, `Scan protection`).
-  - **Backgrounds:** Solid `Color` (free) · Multi-stop `Linear` / `Radial` `Gradient`, `Image` (opacity, zoom, X/Y pan, base tint), and `Transparent background` (Pro).
-- **Export &amp; Frames**
-  - **5 Outer Frames:** `Card`, `Rounded`, `Stamp` (perforated cutouts), `Ticket` (notched corners), and `Sketch` (double-rule border + offset shadow).
-  - **Formats &amp; Sizes:** `PNG` (`512`, `1024` px free; `2048`, `4096` px Pro) and pure-vector **`SVG`** (Pro), plus footer cards for UPI Standee and Wi-Fi SSID.
+## 📖 How to Use GenQR &amp; GenQR Pro
+
+### 1️⃣ Draft &amp; Customise a QR Code
+1. **Content Tab (`What should it open?`):** Pick **`URL`**, **`Text`**, **`Wi-Fi`**, **`Email`**, **`Phone`** (toggle `Include tel: prefix`), **`UPI`** (with quick `Open` / `₹100` / `₹500` / `₹1000` chips), or Pro **`SMS`** &amp; **`Contact (vCard)`**.
+2. **Shape Tab:** Choose data module shapes (**Square**, **Rounded**, and Pro **Dots**, **Diamond**, **Liquid**, **Micro-Dot**) and customize outer **Finder Eye Frames** &amp; inner **Pupils** independently (**Square**, **Rounded**, **Circle**, **Leaf**, **Double-Ink**), plus 7 one-tap offline presets.
+3. **Color Tab:** Pick solid ink &amp; contrast-checked colors, or unlock multi-stop **Linear** &amp; **Radial Gradients** for modules, eye frames, and pupils.
+4. **Image Tab:**
+   - **Centre Logo / Photo-Weave:** Upload any picture, switch between a masked **Center Logo** (Scale, Padding, Border, Opacity) or Pro **Photo-Weave** (`Pixels` / `Halftone`, **Subject** `Ellipse`/`Rectangle` with draggable outline on the live preview, Soft edge, dot weights &amp; scan protection), plus **Zoom**, **Position X/Y**, **Brightness**, **Contrast**, and **Saturation**.
+   - **Background Studio:** Pick **Color**, **Gradient**, or **Image** (`Opacity`, `Zoom`, `Position X/Y`, `Base color`, plus **Code margin** + **Margin thickness** slider to cushion the QR over busy photos), or toggle **Transparent background**.
+5. **Quick Reset (`Reset`):** Tap the sketched **Reset** button in the top bar anytime to clear all user text, uploaded images, and customisations back to a clean slate.
+
+### 2️⃣ Smart Scan Check &amp; Export (`Check Scan Safety`)
+1. Open the **Export** tab, pick a frame (**Card**, **Rounded**, **Stamp**, **Ticket**, **Sketch**), format (**PNG** up to `4096 px` or vector **SVG**), and enable optional **UPI Standee** or **Show Wi-Fi Name (SSID)** labels.
+2. Tap **Save &amp; share** (or **Download** on Web) to open the **Smart Check** popup:
+   - **`Check Scan Safety`** *(Pro)*: Renders your final design and scans it offline with **ZXing** to confirm it decodes cleanly to your exact text/URI.
+   - If contrast, transparency, background clutter, or shapes prevent reliable reading, tap **`Optimise QR`**—GenQR Pro makes the smallest progressive adjustments needed while preserving your style until it scans accurately.
+   - **`Save Anyway`**: Proceeds directly to export.
+3. **Custom Filename:** Enter your own filename or hit **`Random`** (e.g. `GenQR-Sketch-4821`) before saving.
+
+### 3️⃣ Bulk QR Wizard (`⋮` → `Bulk QR`, Pro)
+Create cohesive batches of QR codes (event passes, table standees, inventory tags) in 4 quick steps:
+1. **Setup:** Select the number of QRs (`2–50`) and batch content type.
+2. **Details:** Fill in each QR’s data on one clean page; tap **`Preview #1`** anytime to inspect the first card in a quick popup.
+3. **Style All:** Choose presets, module/eye shapes, colors, frame, format, and size—applied across the entire batch.
+4. **Grid Review &amp; Name:** Inspect every QR in a responsive grid, tap any card to tweak its **individual info or style**, then click **`Save batch`** and name your batch. Files export sequentially as `<Given-Name>-1`, `<Given-Name>-2`, … and save as **one grouped batch entry** in History.
+
+### 4️⃣ History Library &amp; About (`⋮` Menu)
+- **`⋮` → `History`** *(Pro)*: Browse your saved single codes and **grouped Bulk QR batches** with fast cached thumbnails. Tap **Save** or **Delete** on individual cards, expand batches to save single items inside them, switch on **Select** for multi-select deletion, or use **Delete all**.
+- **`⋮` → `About`**: View project details and tap the black sketched **`GitHub`** button to visit [`git-genqr.arijeet.in`](https://git-genqr.arijeet.in).
 
 ---
 
-## Local Development &amp; Building
+## 📦 Build &amp; Platform Availability
+
+| Edition | Platform | Build Format | Notes |
+| :--- | :--- | :--- | :--- |
+| 🌐 **GenQR** | Web Browser | Static Web App (`CanvasKit`) | Essential free studio + interactive Spiral/Orbit gallery; Pro features clearly marked |
+| 🤖 **GenQR Pro** | Android | **Signed `arm64-v8a` APK** | `GenQR-Pro-v<version>-arm64-v8a.apk` · Signed release APK only (`arm64-v8a` for modern 64-bit Android devices); Pro unlocked free |
+| 🍎 **GenQR Pro** | iOS | **Unsigned IPA** | `GenQR-Pro-v<version>-iOS.ipa` · Unsigned bundle ready for AltStore, SideStore, Sideloadly, or Xcode signing; Pro unlocked free |
+
+---
+
+## 🛠️ Local Development &amp; Building
 
 ### Prerequisites
 - Flutter SDK (`^3.14.0` Dart SDK)
 
-### Run Tests &amp; Analyzer
+### Analyze &amp; Run Automated Tests
 ```powershell
 flutter analyze --no-pub
 flutter test --no-pub
 ```
-The test suite includes unit tests, widget layout/interaction tests across mobile &amp; desktop breakpoints, and automated **ZXing** QR decoding checks across every module shape, eye shape, preset, logo, photo-weave, subject mask, UPI standee, Wi-Fi label, background mode, and export frame.
+The test suite includes matrix encoding tests, tier-gating &amp; image-sampler tests, **ZXing** scannability checks across every shape, eye style, preset, Photo-Weave + Subject mask, UPI standee, Wi-Fi label, background margin, and export frame, plus full widget interaction flows across Landing, Studio, Smart Check, Reset, History, Bulk QR, and About dialogs.
 
 ### Build Web (`GenQR`)
 ```powershell
 flutter build web --release
-# Optional local preview with Pro features unlocked:
+# Optional local preview with Pro unlocked:
 flutter run -d chrome --dart-define=GENQR_FORCE_PRO=true
 ```
 
-### Build Android (`GenQR Pro`)
-1. Copy `android/key.properties.example` to `android/key.properties` and configure your keystore path (`storeFile`), alias (`keyAlias`), and passwords (`storePassword`, `keyPassword`). *(Both `key.properties` and `*.jks`/`*.keystore`/`*.p12` are gitignored.)*
-2. Build the release APK:
+### Build Signed Android `arm64-v8a` APK (`GenQR Pro`)
+1. Copy `android/key.properties.example` to `android/key.properties` and set your keystore path (`storeFile`), alias (`keyAlias`), and passwords (`storePassword`, `keyPassword`). *(Keystores and `key.properties` are gitignored.)*
+2. Build the `arm64-v8a` release APK:
    ```powershell
-   flutter build apk --release --target-platform android-arm64
+   flutter build apk --release --target-platform android-arm64 --split-per-abi
    ```
 
-### Build iOS (`GenQR Pro`)
+### Build Unsigned iOS IPA (`GenQR Pro`)
 ```bash
 flutter build ios --release --no-codesign
 ```
+
+---
+
+## ⭐ Support &amp; Contribute
+
+If **GenQR / GenQR Pro** saved you time, helped your shop/event, or inspired your own Flutter project:
+
+- ⭐ **Star the repository** on GitHub (**[arijeetdas/genqr_pro](https://github.com/arijeetdas/genqr_pro)** / **[git-genqr.arijeet.in](https://git-genqr.arijeet.in)**) — it helps others discover an ad-free, privacy-first alternative!
+- 📣 **Share it** with friends, indie makers, small businesses, and developers.
+- 🐛 **Report bugs or request features** in **[Issues](https://github.com/arijeetdas/genqr_pro/issues)**.
+- 🔧 **Contribute PRs:** Fork the repo, make your improvements, and verify `flutter analyze --no-pub` and `flutter test --no-pub` pass before opening a pull request.
+
+<p align="center">
+  Made with ❤️ &amp; Flutter by <a href="https://git-genqr.arijeet.in"><strong>Arijeet Das</strong></a> · Free &amp; Open Source
+</p>

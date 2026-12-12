@@ -9,9 +9,13 @@ import 'package:material_ui/material_ui.dart';
 import '../config/app_brand.dart';
 import '../engine/qr_art_painter.dart';
 import '../engine/qr_exporter.dart';
+import '../engine/qr_scan_verifier.dart';
 import '../models/qr_design_config.dart';
+import '../services/history_service.dart';
 import '../theme/sketch_theme.dart';
 import '../widgets/sketch_widgets.dart';
+import 'bulk_qr_screen.dart';
+import 'history_screen.dart';
 
 /// The drafting-table studio: sticky QR canvas + tabbed controls on phones,
 /// side-by-side split on tablets and the web.
@@ -69,7 +73,10 @@ class _StudioScreenState extends State<StudioScreen> {
         _Header(
           isPro: isPro,
           onGetPro: () => showProUpgradeDialog(context),
-          onReset: c.resetStyle,
+          onReset: _resetAll,
+          onOpenHistory: _openHistory,
+          onOpenBulkQr: _openBulkQr,
+          onOpenAbout: () => showAboutGenQrDialog(context),
           onBrandTap: widget.onBackToLanding,
         ),
         Expanded(
@@ -149,7 +156,10 @@ class _StudioScreenState extends State<StudioScreen> {
           isPro: isPro,
           compact: true,
           onGetPro: () => showProUpgradeDialog(context),
-          onReset: c.resetStyle,
+          onReset: _resetAll,
+          onOpenHistory: _openHistory,
+          onOpenBulkQr: _openBulkQr,
+          onOpenAbout: () => showAboutGenQrDialog(context),
           onBrandTap: widget.onBackToLanding,
         ),
         Padding(
@@ -933,6 +943,21 @@ class _StudioScreenState extends State<StudioScreen> {
                 format: _signedPct,
                 onChanged: (v) => c.update((x) => x.copyWith(bgImageOffsetY: v)),
               ),
+              SketchToggle(
+                label: 'Code margin',
+                subtitle: 'Add a quiet cushion behind the QR over the background image',
+                value: cfg.bgImageMargin > 0,
+                onChanged: (v) => c.update((x) => x.copyWith(bgImageMargin: v ? 0.8 : 0.0)),
+              ),
+              if (cfg.bgImageMargin > 0)
+                SketchSlider(
+                  label: 'Margin thickness',
+                  value: cfg.bgImageMargin,
+                  min: 0.2,
+                  max: 2.5,
+                  format: (v) => '${v.toStringAsFixed(1)} mod',
+                  onChanged: (v) => c.update((x) => x.copyWith(bgImageMargin: v)),
+                ),
               const SizedBox(height: 6),
               _label('Base color'),
               SketchColorSwatches(
@@ -1057,17 +1082,59 @@ class _StudioScreenState extends State<StudioScreen> {
     );
   }
 
+  void _resetAll() {
+    c.resetAll();
+    showSketchToast(context, 'Everything reset');
+  }
+
+  void _openHistory() {
+    if (!isPro) {
+      _locked(ProFeature.history);
+      return;
+    }
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const HistoryScreen()));
+  }
+
+  void _openBulkQr() {
+    if (!isPro) {
+      _locked(ProFeature.bulkQr);
+      return;
+    }
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const BulkQrScreen()));
+  }
+
   Future<void> _export() async {
     final m = c.matrix;
     if (m == null) return;
+
+    final shouldSave = await _showExportCheckDialog();
+    if (shouldSave != true || !mounted) return;
+
+    final fileName = await _promptSaveFileName();
+    if (fileName == null || !mounted) return;
+
+    final activeMatrix = c.matrix;
+    if (activeMatrix == null) return;
+
     c.setBusy(true);
     try {
       final file = await QrExporter.export(
         config: c.config,
-        matrix: m,
+        matrix: activeMatrix,
         image: c.image,
         bgImage: c.bgImage,
+        fileName: fileName,
       );
+      if (isPro) {
+        await HistoryService.instance.recordSingle(
+          title: fileName,
+          file: file,
+          config: c.config,
+          matrix: activeMatrix,
+          image: c.image,
+          bgImage: c.bgImage,
+        );
+      }
       ui.Rect? origin;
       final box = (_exportButtonKey.currentContext ?? context).findRenderObject();
       if (box is RenderBox && box.hasSize) {
@@ -1080,6 +1147,272 @@ class _StudioScreenState extends State<StudioScreen> {
     } finally {
       c.setBusy(false);
     }
+  }
+
+  Future<bool?> _showExportCheckDialog() {
+    var checking = false;
+    var optimising = false;
+    ScanVerifyResult? verifyResult;
+    ScanOptimizeResult? optimizeResult;
+
+    return showSketchDialog<bool>(context, (ctx) {
+      return StatefulBuilder(
+        builder: (ctx, setModal) {
+          final theme = Theme.of(ctx).textTheme;
+
+          Future<void> runVerify() async {
+            if (!isPro) {
+              Navigator.of(ctx).pop(false);
+              _locked(ProFeature.smartScanCheck);
+              return;
+            }
+            setModal(() {
+              checking = true;
+              optimizeResult = null;
+            });
+            final res = await QrScanVerifier.verify(
+              c.config,
+              image: c.image,
+              bgImage: c.bgImage,
+            );
+            if (!ctx.mounted) return;
+            setModal(() {
+              checking = false;
+              verifyResult = res;
+            });
+          }
+
+          Future<void> runOptimize() async {
+            setModal(() => optimising = true);
+            final opt = await QrScanVerifier.optimize(
+              config: c.config,
+              image: c.image,
+              bgImage: c.bgImage,
+            );
+            if (!ctx.mounted) return;
+            if (opt.succeeded) {
+              c.update((_) => opt.config);
+            }
+            setModal(() {
+              optimising = false;
+              optimizeResult = opt;
+              verifyResult = opt.verification;
+            });
+          }
+
+          final verifiedOk = verifyResult?.matched == true;
+          final verifiedFail = verifyResult != null && !verifiedOk;
+
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.qr_code_scanner, size: 22, color: SketchColors.ink),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text('Ready to export?', style: theme.titleLarge)),
+                  if (!isPro) const ProStamp(),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Scan your rendered QR pixels to verify it decodes your exact content before saving, or save right away.',
+                style: theme.bodySmall,
+              ),
+              if (checking || optimising) ...[
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        optimising ? 'Optimising & verifying QR scan...' : 'Scanning rendered QR code...',
+                        style: theme.labelLarge!.copyWith(fontSize: 12.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              if (verifiedOk) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: sketchBox(color: const Color(0xFFE5F8F6), shadow: const Offset(2, 2), radius: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.verified_outlined, size: 18, color: SketchColors.ink),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              optimizeResult != null && optimizeResult!.changes.isNotEmpty
+                                  ? 'Optimised & Verified (${verifyResult!.report.ratio.toStringAsFixed(1)}:1)'
+                                  : 'Verified · Exact data match (${verifyResult!.report.ratio.toStringAsFixed(1)}:1)',
+                              style: theme.labelLarge!.copyWith(fontSize: 12.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Scanned: ${verifyResult!.decodedData}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: SketchFonts.monoStyle.copyWith(fontSize: 11, color: SketchColors.inkSoft),
+                      ),
+                      if (optimizeResult != null && optimizeResult!.changes.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        for (final ch in optimizeResult!.changes)
+                          Text('• $ch', style: theme.bodySmall!.copyWith(fontSize: 11.5)),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+              if (verifiedFail) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: sketchBox(color: const Color(0xFFFFE5E5), shadow: const Offset(2, 2), radius: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        verifyResult!.unreadable
+                            ? 'Scan check failed: could not decode QR pixels.'
+                            : 'Mismatch: decoded "${verifyResult!.decodedData}" instead of expected payload.',
+                        style: theme.labelLarge!.copyWith(fontSize: 12.5, color: SketchColors.ink),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Use one-click Optimise to keep your design as close as possible while making all details readable.',
+                        style: theme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.end,
+                children: [
+                  SketchButton(
+                    label: 'Cancel',
+                    color: Colors.white,
+                    compact: true,
+                    onPressed: checking || optimising ? null : () => Navigator.of(ctx).pop(false),
+                  ),
+                  if (verifiedFail)
+                    SketchButton(
+                      label: 'Optimise QR',
+                      icon: Icons.auto_fix_high,
+                      color: SketchColors.yellow,
+                      compact: true,
+                      busy: optimising,
+                      onPressed: checking || optimising ? null : runOptimize,
+                    ),
+                  if (!verifiedOk)
+                    SketchButton(
+                      label: 'Save Anyway',
+                      icon: Icons.download_outlined,
+                      color: verifiedFail ? Colors.white : SketchColors.paper,
+                      compact: true,
+                      onPressed: checking || optimising ? null : () => Navigator.of(ctx).pop(true),
+                    ),
+                  if (verifiedOk)
+                    SketchButton(
+                      label: 'Continue to Save',
+                      icon: Icons.arrow_forward,
+                      color: SketchColors.yellow,
+                      compact: true,
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                    )
+                  else if (!verifiedFail)
+                    SketchButton(
+                      label: 'Check Scan Safety',
+                      icon: isPro ? Icons.qr_code_scanner : Icons.lock_outline,
+                      color: SketchColors.cyan,
+                      compact: true,
+                      busy: checking,
+                      onPressed: checking || optimising ? null : runVerify,
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
+      );
+    });
+  }
+
+  Future<String?> _promptSaveFileName() async {
+    final controller = TextEditingController(text: QrExporter.randomName());
+    final ext = c.config.exportFormat == ExportFormat.svg ? 'svg' : 'png';
+    final name = await showSketchDialog<String>(context, (ctx) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Name your export', style: Theme.of(ctx).textTheme.titleLarge),
+          const SizedBox(height: 6),
+          Text(
+            'Choose a custom file name or tap Random ($ext will be added automatically).',
+            style: Theme.of(ctx).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: SketchTextField(
+                  controller: controller,
+                  label: 'File name',
+                  hint: 'GenQR-Mint-1234',
+                  icon: Icons.drive_file_rename_outline,
+                ),
+              ),
+              const SizedBox(width: 8),
+              SketchButton(
+                label: 'Random',
+                icon: Icons.shuffle,
+                compact: true,
+                color: SketchColors.cyan,
+                onPressed: () => controller.text = QrExporter.randomName(),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              SketchButton(
+                label: 'Cancel',
+                color: Colors.white,
+                compact: true,
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+              const SizedBox(width: 10),
+              SketchButton(
+                label: 'Save $ext',
+                icon: Icons.check,
+                compact: true,
+                onPressed: () => Navigator.of(ctx).pop(
+                  QrExporter.sanitizeBaseName(controller.text),
+                ),
+              ),
+            ],
+          ),
+        ],
+      );
+    });
+    controller.dispose();
+    return name;
   }
 
   // --------------------------------------------------------------- helpers --
@@ -1097,11 +1430,16 @@ class _StudioScreenState extends State<StudioScreen> {
 // Header
 // ===========================================================================
 
+enum _StudioMenuAction { history, bulkQr, about }
+
 class _Header extends StatelessWidget {
   const _Header({
     required this.isPro,
     required this.onGetPro,
     required this.onReset,
+    required this.onOpenHistory,
+    required this.onOpenBulkQr,
+    required this.onOpenAbout,
     this.onBrandTap,
     this.compact = false,
   });
@@ -1110,6 +1448,9 @@ class _Header extends StatelessWidget {
   final bool compact;
   final VoidCallback onGetPro;
   final VoidCallback onReset;
+  final VoidCallback onOpenHistory;
+  final VoidCallback onOpenBulkQr;
+  final VoidCallback onOpenAbout;
   final VoidCallback? onBrandTap;
 
   @override
@@ -1155,11 +1496,11 @@ class _Header extends StatelessWidget {
       );
     }
     return Padding(
-      padding: EdgeInsets.fromLTRB(compact ? 16 : 24, compact ? 8 : 14, compact ? 8 : 24, compact ? 6 : 10),
+      padding: EdgeInsets.fromLTRB(compact ? 16 : 24, compact ? 8 : 14, compact ? 12 : 24, compact ? 6 : 10),
       child: Row(
         children: [
           Expanded(child: Align(alignment: Alignment.centerLeft, child: brand)),
-          if (!isPro)
+          if (!isPro) ...[
             SketchButton(
               label: compact ? 'Pro' : 'Get ${AppBrand.proName}',
               icon: Icons.lock_open,
@@ -1167,12 +1508,306 @@ class _Header extends StatelessWidget {
               color: SketchColors.cyan,
               onPressed: onGetPro,
             ),
-          IconButton(
-            tooltip: 'Reset style',
+            const SizedBox(width: 8),
+          ],
+          SketchButton(
+            label: compact ? '' : 'Reset',
+            icon: Icons.restart_alt,
+            compact: true,
+            color: Colors.white,
+            tooltip: 'Reset everything',
             onPressed: onReset,
-            icon: const Icon(Icons.restart_alt, color: SketchColors.ink),
+          ),
+          const SizedBox(width: 8),
+          _SketchMoreMenu(
+            isPro: isPro,
+            onSelected: (action) {
+              switch (action) {
+                case _StudioMenuAction.history:
+                  onOpenHistory();
+                case _StudioMenuAction.bulkQr:
+                  onOpenBulkQr();
+                case _StudioMenuAction.about:
+                  onOpenAbout();
+              }
+            },
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SketchMoreMenu extends StatefulWidget {
+  const _SketchMoreMenu({required this.isPro, required this.onSelected});
+
+  final bool isPro;
+  final ValueChanged<_StudioMenuAction> onSelected;
+
+  @override
+  State<_SketchMoreMenu> createState() => _SketchMoreMenuState();
+}
+
+class _SketchMoreMenuState extends State<_SketchMoreMenu> with SingleTickerProviderStateMixin {
+  final _portal = OverlayPortalController();
+  final _link = LayerLink();
+  late final AnimationController _anim;
+  late final Animation<double> _opacity;
+  late final Animation<double> _scale;
+  late final Animation<double> _slideY;
+
+  @override
+  void initState() {
+    super.initState();
+    _anim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 165),
+      reverseDuration: const Duration(milliseconds: 115),
+    );
+    _opacity = CurvedAnimation(
+      parent: _anim,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    _scale = Tween<double>(begin: 0.90, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _anim,
+        curve: Curves.easeOutBack,
+        reverseCurve: Curves.easeInCubic,
+      ),
+    );
+    _slideY = Tween<double>(begin: -8.0, end: 0.0).animate(_opacity);
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  void _open() {
+    if (_portal.isShowing) return;
+    _portal.show();
+    _anim.forward(from: 0);
+    setState(() {});
+  }
+
+  Future<void> _close() async {
+    if (!_portal.isShowing) return;
+    await _anim.reverse();
+    if (!mounted) return;
+    if (_portal.isShowing) _portal.hide();
+    setState(() {});
+  }
+
+  Future<void> _select(_StudioMenuAction action) async {
+    await _close();
+    if (mounted) widget.onSelected(action);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CompositedTransformTarget(
+      link: _link,
+      child: OverlayPortal(
+        controller: _portal,
+        overlayChildBuilder: (context) => Stack(
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: _close,
+              ),
+            ),
+            CompositedTransformFollower(
+              link: _link,
+              targetAnchor: Alignment.bottomRight,
+              followerAnchor: Alignment.topRight,
+              offset: const Offset(0, 6),
+              child: RepaintBoundary(
+                child: AnimatedBuilder(
+                  animation: _anim,
+                  builder: (context, child) => Transform.translate(
+                    offset: Offset(0, _slideY.value),
+                    child: FadeTransition(
+                      opacity: _opacity,
+                      child: ScaleTransition(
+                        scale: _scale,
+                        alignment: Alignment.topRight,
+                        child: child,
+                      ),
+                    ),
+                  ),
+                  child: SizedBox(
+                    width: 236,
+                    child: SketchCard(
+                      color: SketchColors.paper,
+                      padding: const EdgeInsets.all(8),
+                      shadow: const Offset(4, 4),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                            child: Text(
+                              'STUDIO MENU',
+                              style: SketchFonts.monoStyle.copyWith(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.0,
+                                color: SketchColors.inkSoft,
+                              ),
+                            ),
+                          ),
+                          _SketchMenuRow(
+                            icon: Icons.history,
+                            accent: SketchColors.cyan,
+                            label: 'History',
+                            subtitle: 'Saved codes & batches',
+                            locked: !widget.isPro,
+                            onTap: () => _select(_StudioMenuAction.history),
+                          ),
+                          const SizedBox(height: 4),
+                          _SketchMenuRow(
+                            icon: Icons.grid_view_rounded,
+                            accent: SketchColors.yellow,
+                            label: 'Bulk QR',
+                            subtitle: 'Create a batch grid',
+                            locked: !widget.isPro,
+                            onTap: () => _select(_StudioMenuAction.bulkQr),
+                          ),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 6),
+                            child: Divider(height: 1, thickness: 1.2, color: SketchColors.inkFaint),
+                          ),
+                          _SketchMenuRow(
+                            icon: Icons.info_outline,
+                            accent: SketchColors.paperDeep,
+                            label: 'About',
+                            subtitle: 'Open source & info',
+                            onTap: () => _select(_StudioMenuAction.about),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        child: SketchButton(
+          label: '',
+          icon: _portal.isShowing ? Icons.close : Icons.more_vert,
+          compact: true,
+          color: _portal.isShowing ? SketchColors.yellow : Colors.white,
+          tooltip: 'More options',
+          onPressed: _portal.isShowing ? _close : _open,
+        ),
+      ),
+    );
+  }
+}
+
+class _SketchMenuRow extends StatefulWidget {
+  const _SketchMenuRow({
+    required this.icon,
+    required this.accent,
+    required this.label,
+    required this.subtitle,
+    required this.onTap,
+    this.locked = false,
+  });
+
+  final IconData icon;
+  final Color accent;
+  final String label;
+  final String subtitle;
+  final VoidCallback onTap;
+  final bool locked;
+
+  @override
+  State<_SketchMenuRow> createState() => _SketchMenuRowState();
+}
+
+class _SketchMenuRowState extends State<_SketchMenuRow> {
+  bool _hovered = false;
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = _down
+        ? Color.lerp(Colors.white, widget.accent, 0.55)!
+        : _hovered
+            ? Color.lerp(Colors.white, widget.accent, 0.24)!
+            : Colors.white;
+    return Semantics(
+      button: true,
+      label: widget.label,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() {
+          _hovered = false;
+          _down = false;
+        }),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _down = true),
+          onTapCancel: () => setState(() => _down = false),
+          onTapUp: (_) => setState(() => _down = false),
+          onTap: widget.onTap,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 2, bottom: 2),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 65),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: sketchBox(
+                color: bg,
+                borderColor: _hovered ? SketchColors.ink : SketchColors.inkFaint,
+                shadow: _hovered && !_down ? const Offset(2, 2) : Offset.zero,
+                border: 1.4,
+                radius: 4,
+              ),
+              child: Row(
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: sketchBox(
+                    color: widget.accent,
+                    shadow: Offset.zero,
+                    border: 1.2,
+                    radius: 3,
+                  ),
+                  child: Icon(widget.icon, size: 16, color: SketchColors.ink),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.label,
+                        style: Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 13),
+                      ),
+                      Text(
+                        widget.subtitle,
+                        style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                          fontSize: 10.5,
+                          color: SketchColors.inkSoft,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (widget.locked) const ProStamp(),
+              ],
+            ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1402,8 +2037,16 @@ class _ContentFormState extends State<_ContentForm> {
   QrStudioController get c => widget.controller;
   QrContent get content => c.config.content;
 
-  TextEditingController _tc(String key, String initial) =>
-      _fields.putIfAbsent(key, () => TextEditingController(text: initial));
+  TextEditingController _tc(String key, String initial) {
+    final ctrl = _fields.putIfAbsent(key, () => TextEditingController(text: initial));
+    if (ctrl.text != initial) {
+      ctrl.value = TextEditingValue(
+        text: initial,
+        selection: TextSelection.collapsed(offset: initial.length),
+      );
+    }
+    return ctrl;
+  }
 
   @override
   void dispose() {
