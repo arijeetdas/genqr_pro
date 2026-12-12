@@ -1,7 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genqr_pro/config/app_brand.dart';
+import 'package:genqr_pro/engine/qr_exporter.dart';
+import 'package:genqr_pro/engine/qr_matrix_service.dart';
 import 'package:genqr_pro/main.dart';
 import 'package:genqr_pro/models/qr_design_config.dart';
+import 'package:genqr_pro/screens/history_screen.dart';
+import 'package:genqr_pro/services/history_service.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'engine_test.dart' show syntheticPhoto;
@@ -486,7 +490,46 @@ void main() {
     await tester.tap(find.text('#2'));
     await tester.pumpAndSettle();
     expect(find.text('EDIT QR #2'), findsOneWidget);
+    expect(find.byIcon(Icons.close), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('1024 px')).dy,
+      greaterThan(tester.getBottomLeft(find.text('PNG')).dy),
+    );
     await tester.tap(find.text('Save #2'));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('HistoryScreen places name above type chips above action buttons', (tester) async {
+    tester.view.physicalSize = const Size(420, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final history = HistoryService(memoryOnly: true);
+    const cfg = QrDesignConfig(
+      content: QrContent(type: QrContentType.url, url: 'https://genqr.pro/hist'),
+      exportSize: 512,
+    );
+    final mtx = QrMatrixService.encode(cfg.content.encode(), cfg.ecc);
+    await tester.runAsync(() async {
+      final f = await QrExporter.export(config: cfg, matrix: mtx, fileName: 'MySavedCode');
+      await history.recordSingle(title: 'MySavedCode', file: f, config: cfg, matrix: mtx);
+    });
+
+    await tester.pumpWidget(MaterialApp(home: HistoryScreen(service: history)));
+    await tester.pump();
+    for (var i = 0; i < 15 && find.text('MySavedCode').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await tester.pumpAndSettle();
+
+    final titleY = tester.getBottomLeft(find.text('MySavedCode')).dy;
+    final chipY = tester.getTopLeft(find.text('URL')).dy;
+    final chipBottom = tester.getBottomLeft(find.text('URL')).dy;
+    final saveY = tester.getTopLeft(find.text('Save')).dy;
+
+    expect(chipY, greaterThan(titleY));
+    expect(saveY, greaterThan(chipBottom));
+    expect(find.text('Delete'), findsOneWidget);
   });
 }

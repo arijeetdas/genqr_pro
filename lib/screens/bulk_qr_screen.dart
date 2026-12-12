@@ -171,16 +171,8 @@ class _BulkQrScreenState extends State<BulkQrScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(child: SketchSectionLabel('Edit QR #${index + 1}')),
-                        IconButton(
-                          onPressed: () => Navigator.of(ctx).pop(),
-                          icon: const Icon(Icons.close, size: 18),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
+                    SketchSectionLabel('Edit QR #${index + 1}'),
+                    const SizedBox(height: 10),
                     Flexible(
                       child: SingleChildScrollView(
                         child: Column(
@@ -1007,24 +999,18 @@ class _BatchStyleControls extends StatelessWidget {
         const SizedBox(height: 10),
         Text('Format & size', style: labelStyle),
         const SizedBox(height: 6),
-        Row(
-          children: [
-            SketchChoiceChips<ExportFormat>(
-              options: ExportFormat.values,
-              selected: config.exportFormat,
-              labelOf: (f) => f.label,
-              onSelected: (f) => onChanged(config.copyWith(exportFormat: f)),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: SketchChoiceChips<int>(
-                options: const [512, 1024, 2048],
-                selected: config.exportSize,
-                labelOf: (s) => '$s px',
-                onSelected: (s) => onChanged(config.copyWith(exportSize: s)),
-              ),
-            ),
-          ],
+        SketchChoiceChips<ExportFormat>(
+          options: ExportFormat.values,
+          selected: config.exportFormat,
+          labelOf: (f) => f.label,
+          onSelected: (f) => onChanged(config.copyWith(exportFormat: f)),
+        ),
+        const SizedBox(height: 8),
+        SketchChoiceChips<int>(
+          options: const [512, 1024, 2048, 4096],
+          selected: config.exportSize,
+          labelOf: (s) => '$s px',
+          onSelected: (s) => onChanged(config.copyWith(exportSize: s)),
         ),
         if (config.content.type == QrContentType.upi) ...[
           const SizedBox(height: 8),

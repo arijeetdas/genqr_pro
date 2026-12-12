@@ -381,39 +381,47 @@ class _HistoryEntryCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (selecting) ...[
-                  Container(
-                    width: 24,
-                    height: 24,
-                    decoration: sketchBox(
-                      color: checked ? SketchColors.ink : Colors.white,
-                      shadow: Offset.zero,
-                      radius: 4,
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: sketchBox(
+                        color: checked ? SketchColors.ink : Colors.white,
+                        shadow: Offset.zero,
+                        radius: 4,
+                      ),
+                      child: checked
+                          ? const Icon(Icons.check, size: 16, color: SketchColors.yellow)
+                          : null,
                     ),
-                    child: checked
-                        ? const Icon(Icons.check, size: 16, color: SketchColors.yellow)
-                        : null,
                   ),
                   const SizedBox(width: 12),
                 ],
                 if (lead != null) ...[
-                  _ThumbBox(item: lead, size: 62, loadThumb: loadThumb),
+                  _ThumbBox(item: lead, size: 64, loadThumb: loadThumb),
                   const SizedBox(width: 12),
                 ],
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Text(
+                        entry.title,
+                        style: theme.titleMedium,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 6),
                       Wrap(
                         spacing: 6,
                         runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Text(entry.title, style: theme.titleMedium),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                             decoration: sketchBox(
                               color: entry.isBatch ? SketchColors.cyan : SketchColors.paperDeep,
                               shadow: Offset.zero,
@@ -422,17 +430,32 @@ class _HistoryEntryCard extends StatelessWidget {
                             ),
                             child: Text(
                               entry.isBatch
-                                  ? 'BATCH · ${entry.items.length} ${entry.format.label}'
-                                  : '${entry.contentTypeLabel} · ${entry.format.label}',
+                                  ? 'BATCH · ${entry.items.length} CODES'
+                                  : entry.contentTypeLabel.toUpperCase(),
                               style: SketchFonts.monoStyle.copyWith(fontSize: 10.5, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: sketchBox(
+                              color: Colors.white,
+                              shadow: Offset.zero,
+                              border: 1.2,
+                              radius: 3,
+                            ),
+                            child: Text(
+                              entry.isBatch
+                                  ? '${entry.contentTypeLabel.toUpperCase()} · ${entry.format.label}'
+                                  : entry.format.label,
+                              style: SketchFonts.monoStyle.copyWith(fontSize: 10.5, fontWeight: FontWeight.w700),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 6),
                       Text(
                         entry.isBatch
-                            ? '${entry.items.length} ${entry.contentTypeLabel} QR codes · $timeLabel'
+                            ? '${entry.items.length} items · $timeLabel'
                             : '${lead?.summary ?? ''} · $timeLabel',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
@@ -441,39 +464,42 @@ class _HistoryEntryCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (!selecting) ...[
-                  const SizedBox(width: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      if (entry.isBatch)
-                        SketchButton(
-                          label: expanded ? 'Hide' : 'Items',
-                          icon: expanded ? Icons.expand_less : Icons.expand_more,
-                          compact: true,
-                          color: SketchColors.paper,
-                          onPressed: onToggleExpand,
-                        ),
-                      SketchButton(
-                        label: 'Save',
-                        icon: Icons.download_outlined,
-                        compact: true,
-                        onPressed: busy ? null : onSave,
-                      ),
-                      SketchButton(
-                        label: '',
-                        icon: Icons.delete_outline,
-                        compact: true,
-                        color: Colors.white,
-                        tooltip: 'Delete ${entry.title}',
-                        onPressed: busy ? null : onDelete,
-                      ),
-                    ],
-                  ),
-                ],
               ],
             ),
+            if (!selecting) ...[
+              const SizedBox(height: 10),
+              const Divider(height: 1, thickness: 1, color: SketchColors.inkFaint),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                children: [
+                  if (entry.isBatch)
+                    SketchButton(
+                      label: expanded ? 'Hide items' : 'View items',
+                      icon: expanded ? Icons.expand_less : Icons.expand_more,
+                      compact: true,
+                      color: SketchColors.paper,
+                      onPressed: onToggleExpand,
+                    ),
+                  SketchButton(
+                    label: 'Save',
+                    icon: Icons.download_outlined,
+                    compact: true,
+                    onPressed: busy ? null : onSave,
+                  ),
+                  SketchButton(
+                    label: 'Delete',
+                    icon: Icons.delete_outline,
+                    compact: true,
+                    color: Colors.white,
+                    tooltip: 'Delete ${entry.title}',
+                    onPressed: busy ? null : onDelete,
+                  ),
+                ],
+              ),
+            ],
             if (entry.isBatch && expanded) ...[
               const SizedBox(height: 12),
               Container(
