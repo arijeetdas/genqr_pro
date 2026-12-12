@@ -22,7 +22,18 @@ enum ProFeature {
   highResExport('2048 & 4096 px exports', 'Print-ready high-resolution PNG.'),
   svgExport('SVG vector export', 'Infinitely scalable vector output.'),
   presets('Artistic presets', 'One-tap offline style presets.'),
-  extraContentTypes('vCard & SMS codes', 'Contact cards and pre-filled SMS.'),
+  extraContentTypes(
+    'vCard, SMS & Others codes',
+    'Contact cards, pre-filled SMS, and custom raw-byte payloads.',
+  ),
+  qrClone(
+    'QR Clone & raw byte cloning',
+    'Import any QR image to copy exact raw bytes (including encrypted data) and auto-fill fields.',
+  ),
+  premiumFrames(
+    'Premium export frames',
+    'Collector Chamfer, Scallop, Plaque, and Polaroid export frames.',
+  ),
   smartScanCheck(
     'Smart scan check & auto-optimise',
     'Scans exported QR pixels to verify your payload and optimise readability in one click.',

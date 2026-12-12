@@ -212,6 +212,7 @@ class QrArtRenderer {
       bgImage != null;
 
   static const double standeeExtraFraction = 0.24;
+  static const double polaroidExtraFraction = 0.16;
 
   /// Label card data shown beneath the QR frame when enabled for UPI or Wi-Fi.
   ({String title, String? subtitle, String caption, String? badge})? get footerCard {
@@ -243,18 +244,28 @@ class QrArtRenderer {
       (cfg.content.type == QrContentType.upi && cfg.upiStandeeLabel) ||
       (cfg.content.type == QrContentType.wifi && cfg.wifiLabel);
 
+  static double extraBottomFraction(QrDesignConfig cfg) {
+    if (hasFooterCard(cfg)) return standeeExtraFraction;
+    if (cfg.frameStyle == QrFrameStyle.polaroid) return polaroidExtraFraction;
+    return 0.0;
+  }
+
   bool get showStandee => footerCard != null;
 
   static double aspectRatioFor(QrDesignConfig cfg) =>
-      hasFooterCard(cfg) ? 1.0 / (1.0 + standeeExtraFraction) : 1.0;
+      1.0 / (1.0 + extraBottomFraction(cfg));
 
   double totalHeight(double width) =>
-      showStandee ? width * (1.0 + standeeExtraFraction) : width;
+      width * (1.0 + extraBottomFraction(config));
 
   int exportHeight(int width) => totalHeight(width.toDouble()).round();
 
+  bool get hasShadowFrame =>
+      config.frameStyle == QrFrameStyle.sketch ||
+      config.frameStyle == QrFrameStyle.polaroid;
+
   double sketchShadowOffset(double width) =>
-      config.frameStyle == QrFrameStyle.sketch ? width * 0.025 : 0.0;
+      hasShadowFrame ? width * 0.025 : 0.0;
 
   double cardWidth(double width) => width - sketchShadowOffset(width);
 
@@ -284,7 +295,95 @@ class QrArtRenderer {
           ..close();
       case QrFrameStyle.sketch:
         Shapes.rrectAll(s, Rect.fromLTWH(0, 0, w, h), w * 0.035);
+      case QrFrameStyle.chamfer:
+        buildChamferPath(s, w, h);
+      case QrFrameStyle.polaroid:
+        Shapes.rrectAll(s, Rect.fromLTWH(0, 0, w, h), w * 0.022);
+      case QrFrameStyle.scallop:
+        buildScallopPath(s, w, h);
+      case QrFrameStyle.plaque:
+        buildPlaquePath(s, w, h);
     }
+  }
+
+  /// Chamfered octagonal steel/print card frame.
+  void buildChamferPath(ShapeSink s, double w, double h, {double inset = 0}) {
+    final x0 = inset;
+    final y0 = inset;
+    final x1 = w - inset;
+    final y1 = h - inset;
+    final c = math.max(0.0, w * 0.052 - inset * 0.42);
+    s
+      ..moveTo(x0 + c, y0)
+      ..lineTo(x1 - c, y0)
+      ..lineTo(x1, y0 + c)
+      ..lineTo(x1, y1 - c)
+      ..lineTo(x1 - c, y1)
+      ..lineTo(x0 + c, y1)
+      ..lineTo(x0, y1 - c)
+      ..lineTo(x0, y0 + c)
+      ..close();
+  }
+
+  /// Rosette scalloped gallery seal with symmetrical outward rounded petals.
+  void buildScallopPath(ShapeSink s, double w, double h, {double inset = 0}) {
+    final pad = inset + math.min(w, h) * 0.022;
+    final spanX = math.max(20.0, w - 2 * pad);
+    final spanY = math.max(20.0, h - 2 * pad);
+    final pitch = math.max(w / 18.0, layout(w).m * 1.15);
+    final nx = math.max(10, (spanX / pitch).round());
+    final dx = spanX / nx;
+    final ny = math.max(10, (spanY / dx).round());
+    final dy = spanY / ny;
+    final rx = dx * 0.62;
+    final ry = dy * 0.62;
+
+    s.moveTo(pad, pad);
+    for (var i = 0; i < nx; i++) {
+      s.arcTo(pad + (i + 1) * dx, pad, rx, clockwise: true);
+    }
+    for (var i = 0; i < ny; i++) {
+      s.arcTo(w - pad, pad + (i + 1) * dy, ry, clockwise: true);
+    }
+    for (var i = nx - 1; i >= 0; i--) {
+      s.arcTo(pad + i * dx, h - pad, rx, clockwise: true);
+    }
+    for (var i = ny - 1; i >= 0; i--) {
+      s.arcTo(pad, pad + i * dy, ry, clockwise: true);
+    }
+    s.close();
+  }
+
+  /// Stepped architectural notched crest plaque.
+  void buildPlaquePath(ShapeSink s, double w, double h, {double inset = 0}) {
+    final x0 = inset;
+    final y0 = inset;
+    final x1 = w - inset;
+    final y1 = h - inset;
+    final s1 = math.max(0.0, w * 0.052 - inset * 0.35);
+    final s2 = math.max(0.0, w * 0.024 - inset * 0.35);
+    s
+      ..moveTo(x0 + s1, y0)
+      ..lineTo(x1 - s1, y0)
+      ..lineTo(x1 - s1, y0 + s2)
+      ..lineTo(x1 - s2, y0 + s2)
+      ..lineTo(x1 - s2, y0 + s1)
+      ..lineTo(x1, y0 + s1)
+      ..lineTo(x1, y1 - s1)
+      ..lineTo(x1 - s2, y1 - s1)
+      ..lineTo(x1 - s2, y1 - s2)
+      ..lineTo(x1 - s1, y1 - s2)
+      ..lineTo(x1 - s1, y1)
+      ..lineTo(x0 + s1, y1)
+      ..lineTo(x0 + s1, y1 - s2)
+      ..lineTo(x0 + s2, y1 - s2)
+      ..lineTo(x0 + s2, y1 - s1)
+      ..lineTo(x0, y1 - s1)
+      ..lineTo(x0, y0 + s1)
+      ..lineTo(x0 + s2, y0 + s1)
+      ..lineTo(x0 + s2, y0 + s2)
+      ..lineTo(x0 + s1, y0 + s2)
+      ..close();
   }
 
   /// Builds a postage-stamp silhouette with symmetrical semicircular notches
@@ -681,9 +780,13 @@ class QrArtRenderer {
     final isSketch = config.frameStyle == QrFrameStyle.sketch;
     final clipped = config.frameStyle != QrFrameStyle.card;
 
-    if (isSketch) {
+    if (hasShadowFrame) {
       final shadow = ui.Path();
-      Shapes.rrectAll(UiPathSink(shadow), Rect.fromLTWH(sh, sh, cw, ch), cw * 0.035);
+      Shapes.rrectAll(
+        UiPathSink(shadow),
+        Rect.fromLTWH(sh, sh, cw, ch),
+        isSketch ? cw * 0.035 : cw * 0.022,
+      );
       canvas.drawPath(shadow, Paint()..color = kInk);
     }
 
@@ -742,39 +845,200 @@ class QrArtRenderer {
     }
 
     if (showLogo) _paintLogo(canvas, l);
-    if (showStandee) _paintStandee(canvas, cw, ch - cw);
+    if (showStandee) {
+      _paintStandee(canvas, cw, ch - cw);
+    } else if (config.frameStyle == QrFrameStyle.polaroid) {
+      _paintPolaroidFooter(canvas, cw, ch - cw);
+    }
     if (clipped) canvas.restore();
 
-    if (isSketch) {
-      final bw = cw * 0.009;
-      final border = ui.Path();
-      Shapes.rrectAll(
-        UiPathSink(border),
-        Rect.fromLTWH(bw * 0.5, bw * 0.5, cw - bw, ch - bw),
-        math.max(0, cw * 0.035 - bw * 0.5),
-      );
-      canvas.drawPath(
-        border,
-        Paint()
-          ..color = kInk
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = bw,
-      );
-      final inset = cw * 0.022;
-      final inner = ui.Path();
-      Shapes.rrectAll(
-        UiPathSink(inner),
-        Rect.fromLTWH(inset, inset, cw - inset * 2, ch - inset * 2),
-        math.max(0, cw * 0.035 - inset),
-      );
-      canvas.drawPath(
-        inner,
-        Paint()
-          ..color = kInk.withValues(alpha: 0.16)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(1.0, cw * 0.003),
-      );
+    _paintFrameDecoration(canvas, cw, ch);
+  }
+
+  void _paintFrameDecoration(Canvas canvas, double cw, double ch) {
+    final inkFine = math.max(1.0, cw * 0.003);
+    switch (config.frameStyle) {
+      case QrFrameStyle.card:
+      case QrFrameStyle.rounded:
+      case QrFrameStyle.stamp:
+      case QrFrameStyle.ticket:
+        return;
+      case QrFrameStyle.sketch:
+        final bw = cw * 0.009;
+        final border = ui.Path();
+        Shapes.rrectAll(
+          UiPathSink(border),
+          Rect.fromLTWH(bw * 0.5, bw * 0.5, cw - bw, ch - bw),
+          math.max(0, cw * 0.035 - bw * 0.5),
+        );
+        canvas.drawPath(
+          border,
+          Paint()
+            ..color = kInk
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = bw,
+        );
+        final inset = cw * 0.022;
+        final inner = ui.Path();
+        Shapes.rrectAll(
+          UiPathSink(inner),
+          Rect.fromLTWH(inset, inset, cw - inset * 2, ch - inset * 2),
+          math.max(0, cw * 0.035 - inset),
+        );
+        canvas.drawPath(
+          inner,
+          Paint()
+            ..color = kInk.withValues(alpha: 0.16)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = inkFine,
+        );
+      case QrFrameStyle.chamfer:
+        final bw = cw * 0.008;
+        final outer = ui.Path();
+        buildChamferPath(UiPathSink(outer), cw, ch, inset: bw * 0.5);
+        canvas.drawPath(
+          outer,
+          Paint()
+            ..color = kInk
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = bw,
+        );
+        final inner = ui.Path();
+        buildChamferPath(UiPathSink(inner), cw, ch, inset: cw * 0.019);
+        canvas.drawPath(
+          inner,
+          Paint()
+            ..color = kInk.withValues(alpha: 0.28)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = inkFine,
+        );
+        final studD = cw * 0.038;
+        final studR = cw * 0.0065;
+        final rivets = ui.Path();
+        for (final (sx, sy) in [
+          (studD, studD),
+          (cw - studD, studD),
+          (cw - studD, ch - studD),
+          (studD, ch - studD),
+        ]) {
+          Shapes.diamond(UiPathSink(rivets), sx, sy, studR);
+        }
+        canvas.drawPath(rivets, Paint()..color = kInk.withValues(alpha: 0.72));
+      case QrFrameStyle.scallop:
+        final bw = cw * 0.007;
+        final outer = ui.Path();
+        buildScallopPath(UiPathSink(outer), cw, ch, inset: bw * 0.5);
+        canvas.drawPath(
+          outer,
+          Paint()
+            ..color = kInk
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = bw,
+        );
+        final inset = cw * 0.032;
+        final inner = ui.Path();
+        Shapes.rrectAll(
+          UiPathSink(inner),
+          Rect.fromLTWH(inset, inset, cw - inset * 2, ch - inset * 2),
+          cw * 0.022,
+        );
+        canvas.drawPath(
+          inner,
+          Paint()
+            ..color = kInk.withValues(alpha: 0.25)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = inkFine,
+        );
+      case QrFrameStyle.plaque:
+        final bw = cw * 0.0085;
+        final outer = ui.Path();
+        buildPlaquePath(UiPathSink(outer), cw, ch, inset: bw * 0.5);
+        canvas.drawPath(
+          outer,
+          Paint()
+            ..color = kInk
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = bw,
+        );
+        final inner = ui.Path();
+        buildPlaquePath(UiPathSink(inner), cw, ch, inset: cw * 0.019);
+        canvas.drawPath(
+          inner,
+          Paint()
+            ..color = kInk.withValues(alpha: 0.28)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = inkFine,
+        );
+        final dotOff = cw * 0.044;
+        final dotR = cw * 0.0065;
+        final studs = ui.Path();
+        for (final (sx, sy) in [
+          (dotOff, dotOff),
+          (cw - dotOff, dotOff),
+          (cw - dotOff, ch - dotOff),
+          (dotOff, ch - dotOff),
+        ]) {
+          Shapes.circle(UiPathSink(studs), sx, sy, dotR);
+        }
+        canvas.drawPath(studs, Paint()..color = kInk);
+      case QrFrameStyle.polaroid:
+        final bw = cw * 0.008;
+        final outer = ui.Path();
+        Shapes.rrectAll(
+          UiPathSink(outer),
+          Rect.fromLTWH(bw * 0.5, bw * 0.5, cw - bw, ch - bw),
+          math.max(0, cw * 0.022 - bw * 0.5),
+        );
+        canvas.drawPath(
+          outer,
+          Paint()
+            ..color = kInk
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = bw,
+        );
+        final winInset = cw * 0.026;
+        final win = ui.Path();
+        Shapes.rrectAll(
+          UiPathSink(win),
+          Rect.fromLTWH(winInset, winInset, cw - winInset * 2, cw - winInset * 2),
+          cw * 0.012,
+        );
+        canvas.drawPath(
+          win,
+          Paint()
+            ..color = kInk.withValues(alpha: 0.22)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = inkFine,
+        );
     }
+  }
+
+  void _paintPolaroidFooter(Canvas canvas, double w, double h) {
+    final isLightBg = config.transparentBackground ||
+        relativeLuminance(config.backgroundColor.toARGB32()) > 0.35;
+    final fg = isLightBg ? kInk : kWhite;
+    final captionTp = TextPainter(
+      text: TextSpan(
+        text: 'SCAN QR CODE',
+        style: TextStyle(
+          color: fg.withValues(alpha: 0.72),
+          fontSize: w * 0.028,
+          fontWeight: FontWeight.w700,
+          letterSpacing: w * 0.005,
+          fontFamily: 'monospace',
+          fontFamilyFallback: const ['Menlo', 'Consolas', 'Courier New'],
+        ),
+      ),
+      textAlign: TextAlign.center,
+      maxLines: 1,
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: w * 0.76);
+    final cy = w + h * 0.48;
+    captionTp.paint(canvas, Offset((w - captionTp.width) / 2, cy - captionTp.height / 2));
+    final dotR = math.max(1.5, w * 0.0055);
+    final dotPaint = Paint()..color = fg.withValues(alpha: 0.45);
+    canvas.drawCircle(Offset((w - captionTp.width) / 2 - w * 0.032, cy), dotR, dotPaint);
+    canvas.drawCircle(Offset((w + captionTp.width) / 2 + w * 0.032, cy), dotR, dotPaint);
   }
 
   void _paintStandee(Canvas canvas, double w, double h) {

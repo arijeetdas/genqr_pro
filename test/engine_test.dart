@@ -1,9 +1,11 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genqr_pro/engine/image_sampler.dart';
 import 'package:genqr_pro/engine/qr_art_painter.dart';
+import 'package:genqr_pro/engine/qr_clone_service.dart';
 import 'package:genqr_pro/engine/qr_exporter.dart';
 import 'package:genqr_pro/engine/qr_matrix_service.dart';
 import 'package:genqr_pro/engine/qr_scan_verifier.dart';
@@ -460,7 +462,15 @@ void main() {
       bgImg.dispose();
     });
 
-    for (final frame in [QrFrameStyle.rounded, QrFrameStyle.ticket, QrFrameStyle.sketch]) {
+    for (final frame in [
+      QrFrameStyle.rounded,
+      QrFrameStyle.ticket,
+      QrFrameStyle.sketch,
+      QrFrameStyle.chamfer,
+      QrFrameStyle.polaroid,
+      QrFrameStyle.scallop,
+      QrFrameStyle.plaque,
+    ]) {
       test('Frame style ${frame.name} exports cleanly in PNG and SVG and decodes', () async {
         final cfg = QrDesignConfig(frameStyle: frame);
         final m = QrMatrixService.encode(data, QrEcc.medium);
@@ -471,6 +481,20 @@ void main() {
         expect(svg, isNot(contains('NaN')));
       });
     }
+
+    test('gatedForFreeTier strips Others, rawBytes, and Pro frames', () {
+      final proOnly = QrDesignConfig(
+        content: QrContent(
+          type: QrContentType.others,
+          rawBytes: Uint8List.fromList([0x01, 0x02, 0xFF]),
+        ),
+        frameStyle: QrFrameStyle.polaroid,
+      );
+      final gated = proOnly.gatedForFreeTier();
+      expect(gated.content.type, QrContentType.url);
+      expect(gated.content.rawBytes, isNull);
+      expect(gated.frameStyle, QrFrameStyle.card);
+    });
   });
 
   group('Scannability of every style (decoded with ZXing)', () {
@@ -708,6 +732,154 @@ void main() {
 
       await history.deleteAll();
       expect(history.entries, isEmpty);
+    });
+  });
+
+  group('QrCloneService & raw-byte preservation', () {
+    test('preserves arbitrary binary / encrypted bytes without UTF-8 loss', () async {
+      final raw = Uint8List.fromList([
+        0x00, 0xFF, 0xFE, 0x80, 0x81, 0x9F, 0xC3, 0x28,
+        0x1B, 0x7F, 0xA5, 0x5A, 0xDE, 0xAD, 0xBE, 0xEF,
+      ]);
+      final matrix = QrMatrixService.encodeBytes(raw, QrEcc.medium);
+      final sourcePng = await QrExporter.renderPng(
+        config: const QrDesignConfig(),
+        matrix: matrix,
+        size: 512,
+      );
+
+      final analysis = await QrCloneService.analyzeImageBytes(sourcePng);
+      expect(analysis.status, QrCloneStatus.singleFound);
+      expect(analysis.detectedCount, 1);
+      final cloned = analysis.suggestedContent!;
+      expect(cloned.type, QrContentType.others);
+      expect(listEquals(cloned.rawBytes, raw), isTrue);
+
+      // Restyle heavily while keeping exact raw bytes intact, then verify via safe check.
+      final restyled = QrDesignConfig(
+        content: cloned,
+        moduleShape: ModuleShape.circle,
+        eyeFrameShape: EyeShape.rounded,
+        eyePupilShape: EyeShape.circle,
+        moduleFill: const QrFill.solid(ui.Color(0xFF0D2B45)),
+        eyeFrameFill: const QrFill.solid(ui.Color(0xFF0D2B45)),
+        eyePupilFill: const QrFill.solid(ui.Color(0xFF0D2B45)),
+        backgroundColor: const ui.Color(0xFFFAF7F0),
+      );
+
+      final verify = await QrScanVerifier.verify(restyled);
+      expect(verify.matched, isTrue);
+      expect(verify.byteExact, isTrue);
+      expect(listEquals(verify.decodedBytes, raw), isTrue);
+
+      // Serialization keeps rawBytes lossless too.
+      final restored = QrContent.fromJson(cloned.toJson());
+      expect(restored.type, QrContentType.others);
+      expect(listEquals(restored.rawBytes, raw), isTrue);
+    });
+
+    test('pre-import detects 0 QR, 1 QR with clutter, and multiple QRs', () async {
+      // 0 QRs: colorful synthetic artwork only.
+      final artOnly = await syntheticPhoto(size: 360);
+      final emptyRes = await QrCloneService.analyzeImageBytes(artOnly);
+      expect(emptyRes.status, QrCloneStatus.noneFound);
+      expect(emptyRes.detectedCount, 0);
+
+      // Render two valid QR PNGs to composite onto a poster canvas.
+      Future<ui.Image> makeQrImg(String text) async {
+        final png = await QrExporter.renderPng(
+          config: const QrDesignConfig(quietZone: 4),
+          matrix: QrMatrixService.encode(text, QrEcc.medium),
+          size: 320,
+        );
+        final codec = await ui.instantiateImageCodec(png);
+        final frame = await codec.getNextFrame();
+        return frame.image;
+      }
+
+      final qr1 = await makeQrImg('https://genqr.arijeet.in/one');
+      final qr2 = await makeQrImg('https://genqr.arijeet.in/two');
+
+      // Single QR embedded inside an image containing non-QR graphics.
+      Future<Uint8List> composeScene(bool includeSecond) async {
+        final rec = ui.PictureRecorder();
+        final canvas = ui.Canvas(rec);
+        canvas.drawRect(
+          const ui.Rect.fromLTWH(0, 0, 900, 520),
+          ui.Paint()..color = const ui.Color(0xFFF3EFE6),
+        );
+        // Non-QR geometric shapes & borders.
+        canvas.drawRect(
+          const ui.Rect.fromLTWH(30, 30, 180, 120),
+          ui.Paint()..color = const ui.Color(0xFF3A7BD5),
+        );
+        canvas.drawCircle(
+          const ui.Offset(450, 100),
+          45,
+          ui.Paint()..color = const ui.Color(0xFFFF6B6B),
+        );
+        canvas.drawImage(qr1, const ui.Offset(60, 160), ui.Paint());
+        if (includeSecond) {
+          canvas.drawImage(qr2, const ui.Offset(500, 160), ui.Paint());
+        }
+        final img = await rec.endRecording().toImage(900, 520);
+        final png = await img.toByteData(format: ui.ImageByteFormat.png);
+        return png!.buffer.asUint8List();
+      }
+
+      final singleScene = await composeScene(false);
+      final singleRes = await QrCloneService.analyzeImageBytes(singleScene);
+      expect(singleRes.status, QrCloneStatus.singleFound);
+      expect(singleRes.suggestedContent!.type, QrContentType.url);
+      expect(singleRes.suggestedContent!.url, 'https://genqr.arijeet.in/one');
+
+      final multiScene = await composeScene(true);
+      final multiRes = await QrCloneService.analyzeImageBytes(multiScene);
+      expect(multiRes.status, QrCloneStatus.multipleFound);
+      expect(multiRes.detectedCount, greaterThanOrEqualTo(2));
+    });
+
+    test('auto-categorizes supported types, fills fields, and keeps exact raw bytes', () async {
+      Future<QrCloneAnalysis> cloneText(String rawPayload, {bool pro = true}) async {
+        final png = await QrExporter.renderPng(
+          config: const QrDesignConfig(),
+          matrix: QrMatrixService.encode(rawPayload, QrEcc.medium),
+          size: 480,
+        );
+        return QrCloneService.analyzeImageBytes(png, allowProTypes: pro);
+      }
+
+      final wifi = await cloneText(r'WIFI:T:WPA;S:Studio\;5G;P:secret\:pass;H:true;;');
+      expect(wifi.suggestedContent!.type, QrContentType.wifi);
+      expect(wifi.suggestedContent!.wifiSsid, 'Studio;5G');
+      expect(wifi.suggestedContent!.wifiPassword, 'secret:pass');
+      expect(wifi.suggestedContent!.wifiHidden, isTrue);
+      expect(wifi.suggestedContent!.hasRawBytes, isTrue);
+
+      final upi = await cloneText('upi://pay?pa=shop@upi&pn=Tea%20House&am=250&tn=Chai');
+      expect(upi.suggestedContent!.type, QrContentType.upi);
+      expect(upi.suggestedContent!.upiId, 'shop@upi');
+      expect(upi.suggestedContent!.upiPayeeName, 'Tea House');
+      expect(upi.suggestedContent!.upiAmount, '250');
+      expect(upi.suggestedContent!.upiNote, 'Chai');
+
+      final smsPro = await cloneText('SMSTO:+15550199:Hello', pro: true);
+      expect(smsPro.suggestedContent!.type, QrContentType.sms);
+      expect(smsPro.suggestedContent!.smsNumber, '+15550199');
+      expect(smsPro.suggestedContent!.smsMessage, 'Hello');
+
+      final smsFree = await cloneText('SMSTO:+15550199:Hello', pro: false);
+      expect(smsFree.suggestedContent!.type, QrContentType.others);
+      expect(smsFree.suggestedContent!.hasRawBytes, isTrue);
+
+      final vcardRaw = 'BEGIN:VCARD\nVERSION:3.0\nN:Das;Arijeet\nORG:GenQR\nEND:VCARD';
+      final vc = await cloneText(vcardRaw, pro: true);
+      expect(vc.suggestedContent!.type, QrContentType.vcard);
+      expect(vc.suggestedContent!.vcFirstName, 'Arijeet');
+      expect(vc.suggestedContent!.vcLastName, 'Das');
+      expect(vc.suggestedContent!.vcOrg, 'GenQR');
+      // Exact LF line endings preserved rather than forcing CRLF.
+      expect(vc.suggestedContent!.rawBytes, Uint8List.fromList(vcardRaw.codeUnits));
     });
   });
 }

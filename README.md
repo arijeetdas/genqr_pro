@@ -44,12 +44,13 @@ I built **GenQR Pro** out of frustration with everyday QR tools across the web a
 | Capability | Typical Free / Visual QR Tools | GenQR (Web) &amp; GenQR Pro (Mobile) |
 | :--- | :--- | :--- |
 | 🔒 **Privacy &amp; Payloads** | Remote image uploads, forced tracking redirects, paywalls | **100% client-side &amp; offline** — direct payloads, zero servers, zero watermarks |
-| 🔍 **Smart Scan Check &amp; Auto-Optimise** | Blind exports without scanning or broken contrast warnings | **Built-in pure-Dart ZXing scanner** verifies exported pixels + **one-click `Optimise QR`** preserves style while guaranteeing readability |
+| 🧬 **QR Clone &amp; Raw Bytes *(Pro)*** | Re-encodes decoded text as UTF-8, corrupting encrypted/binary QR data | **Pre-import multi-QR check** + **bit-for-bit raw byte clone** (preserves encrypted payloads under **`Others`**, or auto-fills matching fields with raw bytes intact) |
+| 🔍 **Smart Scan Check &amp; Auto-Optimise** | Blind exports without scanning or broken contrast warnings | **Built-in pure-Dart ZXing scanner** checks **preserved raw bytes** + **one-click `Optimise QR`** preserves style while guaranteeing readability |
 | 📐 **Vector &amp; Print Export** | Raster PNG only (even in visual photo-QR studios) | **Pure-geometry `SVG` vectors** + up to **4096 px `PNG`**, custom names &amp; **Random** name button |
 | 🖼️ **Photo-Weave + Subject Art** | Fixed grid distortion that blurs faces or logos | **3×3 luminance-pushed Pixel &amp; Halftone weave**, **Ellipse/Rectangle Subject** masking, draggable outline, soft edge &amp; scan protection |
 | 🌄 **Backgrounds &amp; Code Margin** | Plain white card or unreadable full-bleed background images | **Background Color, Multi-Stop Gradient, or Image** with Zoom/Pan/Opacity + adjustable **Code margin thickness** |
 | 🗂️ **Bulk QR &amp; Batch History** | Single code at a time or expensive SaaS plans | Guided **4-step Bulk QR flow** (individual entry, #1 preview, shared style, interactive per-card grid edit) + **grouped History** with multi-select delete |
-| 🏷️ **5 Printable Export Frames** | Plain square or a single edge style | **`Card`**, **`Rounded`**, **`Stamp`** (perforated), **`Ticket`** (notched), and **`Sketch`** (double-rule + offset shadow) |
+| 🏷️ **9 Printable Export Frames** | Plain square or a single edge style | Free **`Card`**, **`Rounded`**, **`Stamp`**, **`Ticket`**, **`Sketch`** + Pro collector frames **`Chamfer`**, **`Polaroid`**, **`Scallop`**, and **`Plaque`** (PNG &amp; SVG) |
 | 💸 **NPCI UPI &amp; 📶 Wi-Fi Cards** | Basic URL/text fields only | **`upi://pay` standee** (quick ₹ chips, ECC `H` lock, **Payment Card / Standee Label**) &amp; **Wi-Fi SSID card label** |
 | 📞 **Dialer Compatibility** | Hardcodes `tel:` (often T9-converted by dialers) | Optional **`Include tel: prefix`** toggle on Phone codes |
 | 📱 **Native Adaptive Icons** | Legacy static PNG launcher icons | **Android 13+ Material You (Monet) vector `<monochrome>`** icon &amp; **iOS 18+ Light / Dark / Tinted** icons |
@@ -115,19 +116,20 @@ Every Pro capability shown locked on the web edition is **completely unlocked fo
 
 ## 📖 How to Use GenQR &amp; GenQR Pro
 
-### 1️⃣ Draft &amp; Customise a QR Code
-1. **Content Tab (`What should it open?`):** Pick **`URL`**, **`Text`**, **`Wi-Fi`**, **`Email`**, **`Phone`** (toggle `Include tel: prefix`), **`UPI`** (with quick `Open` / `₹100` / `₹500` / `₹1000` chips), or Pro **`SMS`** &amp; **`Contact (vCard)`**.
+### 1️⃣ Draft &amp; Customise a QR Code (or Clone an Existing QR)
+1. **Content Tab (`What should it open?`):** Pick **`URL`**, **`Text`**, **`Wi-Fi`**, **`Email`**, **`Phone`** (toggle `Include tel: prefix`), **`UPI`** (with quick `Open` / `₹100` / `₹500` / `₹1000` chips), or Pro **`SMS`**, **`Contact (vCard)`**, &amp; **`Others`**.
+   - **🧬 QR Clone *(Pro)*:** Tap **`QR Clone`** right in the Content header to import any image containing a QR code (even screenshots or artwork with extra clutter). A pre-import detector checks for `0`, `1`, or multiple QR codes—prompting you to pick a single-QR image if more than one is found. It copies every **raw payload byte** without altering or dropping a single byte (even encrypted/binary payloads), auto-fills supported content types while keeping raw bytes locked intact, or places binary/custom data in **`Others`** so you can restyle the QR freely.
 2. **Shape Tab:** Choose data module shapes (**Square**, **Rounded**, and Pro **Dots**, **Diamond**, **Liquid**, **Micro-Dot**) and customize outer **Finder Eye Frames** &amp; inner **Pupils** independently (**Square**, **Rounded**, **Circle**, **Leaf**, **Double-Ink**), plus 7 one-tap offline presets.
 3. **Color Tab:** Pick solid ink &amp; contrast-checked colors, or unlock multi-stop **Linear** &amp; **Radial Gradients** for modules, eye frames, and pupils.
 4. **Image Tab:**
    - **Centre Logo / Photo-Weave:** Upload any picture, switch between a masked **Center Logo** (Scale, Padding, Border, Opacity) or Pro **Photo-Weave** (`Pixels` / `Halftone`, **Subject** `Ellipse`/`Rectangle` with draggable outline on the live preview, Soft edge, dot weights &amp; scan protection), plus **Zoom**, **Position X/Y**, **Brightness**, **Contrast**, and **Saturation**.
    - **Background Studio:** Pick **Color**, **Gradient**, or **Image** (`Opacity`, `Zoom`, `Position X/Y`, `Base color`, plus **Code margin** + **Margin thickness** slider to cushion the QR over busy photos), or toggle **Transparent background**.
-5. **Quick Reset (`Reset`):** Tap the sketched **Reset** button in the top bar anytime to clear all user text, uploaded images, and customisations back to a clean slate.
+5. **Quick Reset (`Reset`):** Tap the sketched **Reset** button in the top bar anytime to clear all user text, cloned bytes, uploaded images, and customisations back to a clean slate.
 
 ### 2️⃣ Smart Scan Check &amp; Export (`Check Scan Safety`)
-1. Open the **Export** tab, pick a frame (**Card**, **Rounded**, **Stamp**, **Ticket**, **Sketch**), format (**PNG** up to `4096 px` or vector **SVG**), and enable optional **UPI Standee** or **Show Wi-Fi Name (SSID)** labels.
+1. Open the **Export** tab, pick from **9 frames** (free **Card**, **Rounded**, **Stamp**, **Ticket**, **Sketch** or Pro collector frames **Chamfer**, **Polaroid**, **Scallop**, **Plaque**), format (**PNG** up to `4096 px` or vector **SVG**), and enable optional **UPI Standee** or **Show Wi-Fi Name (SSID)** labels.
 2. Tap **Save &amp; share** (or **Download** on Web) to open the **Smart Check** popup:
-   - **`Check Scan Safety`** *(Pro)*: Renders your final design and scans it offline with **ZXing** to confirm it decodes cleanly to your exact text/URI.
+   - **`Check Scan Safety`** *(Pro)*: Renders your final design and scans it offline with **ZXing** to verify that decoded **raw payload bytes** (and text/URIs) match your input byte-for-byte.
    - If contrast, transparency, background clutter, or shapes prevent reliable reading, tap **`Optimise QR`**—GenQR Pro makes the smallest progressive adjustments needed while preserving your style until it scans accurately.
    - **`Save Anyway`**: Proceeds directly to export.
 3. **Custom Filename:** Enter your own filename or hit **`Random`** (e.g. `GenQR-Sketch-4821`) before saving.
@@ -165,7 +167,7 @@ Create cohesive batches of QR codes (event passes, table standees, inventory tag
 flutter analyze --no-pub
 flutter test --no-pub
 ```
-The test suite includes matrix encoding tests, tier-gating &amp; image-sampler tests, **ZXing** scannability checks across every shape, eye style, preset, Photo-Weave + Subject mask, UPI standee, Wi-Fi label, background margin, and export frame, plus full widget interaction flows across Landing, Studio, Smart Check, Reset, History, Bulk QR, and About dialogs.
+The test suite includes matrix &amp; raw-byte encoding tests, QR Clone multi-QR pre-import &amp; auto-classification tests, tier-gating &amp; image-sampler tests, **ZXing** scannability &amp; raw-byte checks across every shape, eye style, preset, Photo-Weave + Subject mask, UPI standee, Wi-Fi label, background margin, and all 9 export frames (`Card`, `Rounded`, `Stamp`, `Ticket`, `Sketch`, `Chamfer`, `Polaroid`, `Scallop`, `Plaque`), plus widget tests across Landing, Studio, Pro locks, Smart Check, Reset, History, Bulk QR, and About dialogs.
 
 ### Build Web (`GenQR`)
 ```powershell

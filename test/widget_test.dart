@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genqr_pro/config/app_brand.dart';
 import 'package:genqr_pro/engine/qr_exporter.dart';
@@ -199,7 +201,7 @@ void main() {
 
     await tester.tap(find.text('Export').last);
     await tester.pumpAndSettle();
-    for (final frame in QrFrameStyle.values) {
+    for (final frame in QrFrameStyle.values.where((f) => !f.isPro)) {
       await tester.tap(find.text(frame.label));
       await tester.pump();
       expect(c.config.frameStyle, frame);
@@ -267,10 +269,47 @@ void main() {
     await tester.tap(find.text('GenQR Pro · iOS'));
     await tester.pump();
 
+    const freeNote =
+        'GenQR Pro is completely free of cost and is currently available for the above platforms.';
+    expect(find.text(freeNote), findsOneWidget);
+    final noteWidget = tester.widget<Text>(find.text(freeNote));
+    expect(noteWidget.style?.fontWeight, FontWeight.w800);
+    expect(
+      tester.getTopLeft(find.text(freeNote)).dy,
+      greaterThan(tester.getBottomLeft(find.text('GenQR Pro · Android')).dy),
+    );
+
     expect(opened, [
       'https://github.com/arijeetdas/genqr_pro/releases',
       'https://github.com/arijeetdas/genqr_pro/releases',
     ]);
+  });
+
+  testWidgets('Free tier locks QR Clone, Others, and premium export frames', (tester) async {
+    final c = await pumpStudio(tester, pro: false, size: const Size(1280, 900));
+
+    // Locked QR Clone button triggers Pro dialog.
+    await tester.tap(find.text('QR Clone'));
+    await tester.pumpAndSettle();
+    expect(find.text('QR Clone & raw byte cloning'), findsWidgets);
+    await tester.tap(find.text('Got it'));
+    await tester.pumpAndSettle();
+
+    // Locked Others chip triggers Pro dialog instead of switching content type.
+    await tester.tap(find.text('Others'));
+    await tester.pumpAndSettle();
+    expect(find.text('QR Clone & raw byte cloning'), findsWidgets);
+    expect(c.config.content.type, QrContentType.url);
+    await tester.tap(find.text('Got it'));
+    await tester.pumpAndSettle();
+
+    // Locked premium frame triggers Pro dialog.
+    await tester.tap(find.text('Export').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chamfer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Premium export frames'), findsWidgets);
+    expect(c.config.frameStyle, QrFrameStyle.card);
   });
 
   testWidgets('LandingScreen renders, toggles modes/about, enters studio and returns', (tester) async {
@@ -531,5 +570,28 @@ void main() {
     expect(chipY, greaterThan(titleY));
     expect(saveY, greaterThan(chipBottom));
     expect(find.text('Delete'), findsOneWidget);
+  });
+
+  testWidgets('Studio Content tab exposes QR Clone button and Others raw bytes mode', (tester) async {
+    final c = await pumpStudio(tester, pro: true, size: const Size(1280, 900));
+    expect(find.text('QR Clone'), findsOneWidget);
+    expect(find.text('Others'), findsOneWidget);
+
+    await tester.tap(find.text('Others'));
+    await tester.pumpAndSettle();
+    expect(find.text('No raw payload loaded yet'), findsOneWidget);
+    expect(find.text('Import QR Image'), findsOneWidget);
+
+    c.updateContent(
+      (_) => QrContent(
+        type: QrContentType.others,
+        rawBytes: Uint8List.fromList([0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0xFF]),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('RAW 6 B'), findsOneWidget);
+    expect(find.text('RAW PAYLOAD (PRESERVED)'), findsOneWidget);
+    expect(find.textContaining('DE AD BE EF 00 FF'), findsWidgets);
+    expect(tester.takeException(), isNull);
   });
 }

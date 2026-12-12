@@ -87,10 +87,45 @@ abstract final class QrMatrixService {
     if (data.isEmpty) {
       throw const QrEncodeException('Nothing to encode yet.');
     }
+    return _buildFromPayload(
+      payload: QrPayload.fromString(data),
+      label: data,
+      ecc: ecc,
+    );
+  }
+
+  /// Encodes exact unmodified binary bytes (plus optional ECI designator) so
+  /// encrypted or non-UTF-8 payloads are preserved bit-for-bit.
+  static QrMatrix encodeBytes(
+    Uint8List bytes,
+    QrEcc ecc, {
+    int? eci,
+    String? label,
+  }) {
+    if (bytes.isEmpty) {
+      throw const QrEncodeException('Nothing to encode yet.');
+    }
+    final payload = QrPayload();
+    if (eci != null && eci >= 0 && eci <= 999999) {
+      payload.addECI(QrEciValue(eci));
+    }
+    payload.addTypedData(bytes);
+    return _buildFromPayload(
+      payload: payload,
+      label: label ?? '<${bytes.length} raw bytes>',
+      ecc: ecc,
+    );
+  }
+
+  static QrMatrix _buildFromPayload({
+    required QrPayload payload,
+    required String label,
+    required QrEcc ecc,
+  }) {
     final QrCode code;
     try {
       code = QrCode(
-        payload: QrPayload.fromString(data),
+        payload: payload,
         errorCorrectLevel: ecc.level,
       );
     } on InputTooLongException {
@@ -170,7 +205,7 @@ abstract final class QrMatrixService {
     }
 
     return QrMatrix._(
-      data: data,
+      data: label,
       ecc: ecc,
       version: version,
       size: size,

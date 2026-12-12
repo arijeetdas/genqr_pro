@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -21,7 +22,8 @@ enum QrContentType {
   phone('Phone'),
   upi('UPI'),
   sms('SMS', isPro: true),
-  vcard('Contact', isPro: true);
+  vcard('Contact', isPro: true),
+  others('Others', isPro: true);
 
   const QrContentType(this.label, {this.isPro = false});
   final String label;
@@ -116,10 +118,15 @@ enum QrFrameStyle {
   rounded('Rounded'),
   stamp('Stamp'),
   ticket('Ticket'),
-  sketch('Sketch');
+  sketch('Sketch'),
+  chamfer('Chamfer', isPro: true),
+  polaroid('Polaroid', isPro: true),
+  scallop('Scallop', isPro: true),
+  plaque('Plaque', isPro: true);
 
-  const QrFrameStyle(this.label);
+  const QrFrameStyle(this.label, {this.isPro = false});
   final String label;
+  final bool isPro;
 }
 
 enum BackgroundMode {
@@ -165,6 +172,8 @@ class QrContent {
     this.vcEmail = '',
     this.vcUrl = '',
     this.vcAddress = '',
+    this.rawBytes,
+    this.rawEci,
   });
 
   final QrContentType type;
@@ -194,6 +203,16 @@ class QrContent {
   final String vcUrl;
   final String vcAddress;
 
+  /// Exact raw byte payload preserved from QR Clone so arbitrary / encrypted
+  /// bytes are never modified or lost by UTF-8 re-encoding.
+  final Uint8List? rawBytes;
+
+  /// Optional ECI designator associated with [rawBytes] (null = none / raw binary).
+  final int? rawEci;
+
+  bool get hasRawBytes => rawBytes != null && rawBytes!.isNotEmpty;
+  bool get hasPayload => hasRawBytes || encode().isNotEmpty;
+
   QrContent copyWith({
     QrContentType? type,
     String? url,
@@ -221,6 +240,9 @@ class QrContent {
     String? vcEmail,
     String? vcUrl,
     String? vcAddress,
+    Uint8List? rawBytes,
+    int? rawEci,
+    bool clearRawBytes = false,
   }) {
     return QrContent(
       type: type ?? this.type,
@@ -249,6 +271,8 @@ class QrContent {
       vcEmail: vcEmail ?? this.vcEmail,
       vcUrl: vcUrl ?? this.vcUrl,
       vcAddress: vcAddress ?? this.vcAddress,
+      rawBytes: clearRawBytes ? null : (rawBytes ?? this.rawBytes),
+      rawEci: clearRawBytes ? null : (rawEci ?? this.rawEci),
     );
   }
 
@@ -324,7 +348,55 @@ class QrContent {
           'END:VCARD',
         ];
         return lines.join('\r\n');
+      case QrContentType.others:
+        final b = rawBytes;
+        if (b == null || b.isEmpty) return '';
+        return formatRawBytesPreview(b);
     }
+  }
+
+  /// Exact byte payload to encode into the QR symbol (`rawBytes` when preserved,
+  /// otherwise UTF-8 bytes of [encode]).
+  Uint8List resolvedRawBytes() {
+    final b = rawBytes;
+    if (b != null && b.isNotEmpty) return b;
+    final s = encode();
+    if (s.isEmpty) return Uint8List(0);
+    return Uint8List.fromList(utf8.encode(s));
+  }
+
+  /// Encodes this content into a [QrMatrix], preserving [rawBytes] bit-for-bit
+  /// when present.
+  QrMatrix encodeMatrix(QrEcc ecc) {
+    final b = rawBytes;
+    if (b != null && b.isNotEmpty) {
+      return QrMatrixService.encodeBytes(
+        b,
+        ecc,
+        eci: rawEci,
+        label: encode(),
+      );
+    }
+    return QrMatrixService.encode(encode(), ecc);
+  }
+
+  /// Readable safe preview of [bytes] (UTF-8 when printable, else compact hex).
+  static String formatRawBytesPreview(Uint8List bytes) {
+    if (bytes.isEmpty) return '';
+    try {
+      final decoded = utf8.decode(bytes, allowMalformed: false);
+      final isPrintable = decoded.runes.every(
+        (r) => r == 9 || r == 10 || r == 13 || (r >= 32 && r != 127),
+      );
+      if (isPrintable && decoded.isNotEmpty) return decoded;
+    } catch (_) {
+      // Binary / encrypted bytes -> fall through to hex preview.
+    }
+    final hex = bytes
+        .take(48)
+        .map((b) => b.toRadixString(16).padLeft(2, '0').toUpperCase())
+        .join(' ');
+    return bytes.length > 48 ? '$hex … (${bytes.length} B)' : hex;
   }
 
   /// Normalized positive INR amount string for UPI (`''` for open amount).
@@ -365,6 +437,9 @@ class QrContent {
       case QrContentType.vcard:
         final n = '$vcFirstName $vcLastName'.trim();
         return n.isNotEmpty ? n : vcOrg.trim();
+      case QrContentType.others:
+        final b = rawBytes;
+        return b == null || b.isEmpty ? 'Others' : '${b.length} raw bytes';
     }
   }
 
@@ -395,42 +470,55 @@ class QrContent {
     'vcEmail': vcEmail,
     'vcUrl': vcUrl,
     'vcAddress': vcAddress,
+    if (rawBytes != null) 'rawBytes': base64Encode(rawBytes!),
+    if (rawEci != null) 'rawEci': rawEci,
   };
 
-  factory QrContent.fromJson(Map<String, dynamic> json) => QrContent(
-    type: QrContentType.values.firstWhere(
-      (e) => e.name == json['type'],
-      orElse: () => QrContentType.url,
-    ),
-    url: (json['url'] as String?) ?? 'https://example.com',
-    text: (json['text'] as String?) ?? '',
-    wifiSsid: (json['wifiSsid'] as String?) ?? '',
-    wifiPassword: (json['wifiPassword'] as String?) ?? '',
-    wifiSecurity: WifiSecurity.values.firstWhere(
-      (e) => e.name == json['wifiSecurity'],
-      orElse: () => WifiSecurity.wpa,
-    ),
-    wifiHidden: (json['wifiHidden'] as bool?) ?? false,
-    emailTo: (json['emailTo'] as String?) ?? '',
-    emailSubject: (json['emailSubject'] as String?) ?? '',
-    emailBody: (json['emailBody'] as String?) ?? '',
-    phone: (json['phone'] as String?) ?? '',
-    phoneIncludeTel: (json['phoneIncludeTel'] as bool?) ?? true,
-    upiId: (json['upiId'] as String?) ?? '',
-    upiPayeeName: (json['upiPayeeName'] as String?) ?? '',
-    upiAmount: (json['upiAmount'] as String?) ?? '',
-    upiNote: (json['upiNote'] as String?) ?? '',
-    smsNumber: (json['smsNumber'] as String?) ?? '',
-    smsMessage: (json['smsMessage'] as String?) ?? '',
-    vcFirstName: (json['vcFirstName'] as String?) ?? '',
-    vcLastName: (json['vcLastName'] as String?) ?? '',
-    vcOrg: (json['vcOrg'] as String?) ?? '',
-    vcTitle: (json['vcTitle'] as String?) ?? '',
-    vcPhone: (json['vcPhone'] as String?) ?? '',
-    vcEmail: (json['vcEmail'] as String?) ?? '',
-    vcUrl: (json['vcUrl'] as String?) ?? '',
-    vcAddress: (json['vcAddress'] as String?) ?? '',
-  );
+  factory QrContent.fromJson(Map<String, dynamic> json) {
+    Uint8List? raw;
+    final rawB64 = json['rawBytes'];
+    if (rawB64 is String && rawB64.isNotEmpty) {
+      try {
+        raw = Uint8List.fromList(base64Decode(rawB64));
+      } catch (_) {}
+    }
+    return QrContent(
+      type: QrContentType.values.firstWhere(
+        (e) => e.name == json['type'],
+        orElse: () => QrContentType.url,
+      ),
+      url: (json['url'] as String?) ?? 'https://example.com',
+      text: (json['text'] as String?) ?? '',
+      wifiSsid: (json['wifiSsid'] as String?) ?? '',
+      wifiPassword: (json['wifiPassword'] as String?) ?? '',
+      wifiSecurity: WifiSecurity.values.firstWhere(
+        (e) => e.name == json['wifiSecurity'],
+        orElse: () => WifiSecurity.wpa,
+      ),
+      wifiHidden: (json['wifiHidden'] as bool?) ?? false,
+      emailTo: (json['emailTo'] as String?) ?? '',
+      emailSubject: (json['emailSubject'] as String?) ?? '',
+      emailBody: (json['emailBody'] as String?) ?? '',
+      phone: (json['phone'] as String?) ?? '',
+      phoneIncludeTel: (json['phoneIncludeTel'] as bool?) ?? true,
+      upiId: (json['upiId'] as String?) ?? '',
+      upiPayeeName: (json['upiPayeeName'] as String?) ?? '',
+      upiAmount: (json['upiAmount'] as String?) ?? '',
+      upiNote: (json['upiNote'] as String?) ?? '',
+      smsNumber: (json['smsNumber'] as String?) ?? '',
+      smsMessage: (json['smsMessage'] as String?) ?? '',
+      vcFirstName: (json['vcFirstName'] as String?) ?? '',
+      vcLastName: (json['vcLastName'] as String?) ?? '',
+      vcOrg: (json['vcOrg'] as String?) ?? '',
+      vcTitle: (json['vcTitle'] as String?) ?? '',
+      vcPhone: (json['vcPhone'] as String?) ?? '',
+      vcEmail: (json['vcEmail'] as String?) ?? '',
+      vcUrl: (json['vcUrl'] as String?) ?? '',
+      vcAddress: (json['vcAddress'] as String?) ?? '',
+      rawBytes: raw,
+      rawEci: (json['rawEci'] as num?)?.toInt(),
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -831,7 +919,9 @@ class QrDesignConfig {
   QrDesignConfig gatedForFreeTier() {
     QrFill solid(QrFill f) => QrFill.solid(f.primary);
     return copyWith(
-      content: content.type.isPro ? content.copyWith(type: QrContentType.url) : content,
+      content: content.type.isPro
+          ? content.copyWith(type: QrContentType.url, clearRawBytes: true)
+          : content,
       moduleShape: moduleShape.isPro ? ModuleShape.square : moduleShape,
       eyeFrameShape: eyeFrameShape.isPro ? EyeShape.square : eyeFrameShape,
       eyePupilShape: eyePupilShape.isPro ? EyeShape.square : eyePupilShape,
@@ -856,6 +946,7 @@ class QrDesignConfig {
       subjectShape: SubjectShape.off,
       exportSize: exportSize > 1024 ? 1024 : exportSize,
       exportFormat: ExportFormat.png,
+      frameStyle: frameStyle.isPro ? QrFrameStyle.card : frameStyle,
     );
   }
 
@@ -1296,7 +1387,7 @@ class QrStudioController extends ChangeNotifier {
     final nextContent = change(_config.content);
     _config = _config.copyWith(
       content: !isPro && nextContent.type.isPro
-          ? nextContent.copyWith(type: QrContentType.url)
+          ? nextContent.copyWith(type: QrContentType.url, clearRawBytes: true)
           : nextContent,
     );
     _report = null;
@@ -1310,9 +1401,12 @@ class QrStudioController extends ChangeNotifier {
     var next = sample;
     if (!isPro) {
       next = next.copyWith(
-        content: next.content.type.isPro ? next.content.copyWith(type: QrContentType.url) : next.content,
+        content: next.content.type.isPro
+            ? next.content.copyWith(type: QrContentType.url, clearRawBytes: true)
+            : next.content,
         exportSize: next.exportSize > 1024 ? 1024 : next.exportSize,
         exportFormat: ExportFormat.png,
+        frameStyle: next.frameStyle.isPro ? QrFrameStyle.card : next.frameStyle,
       );
     }
     _image?.dispose();
@@ -1402,18 +1496,29 @@ class QrStudioController extends ChangeNotifier {
   void resetStyle() => resetAll();
 
   String _encodedData = '';
+  Uint8List? _encodedRawBytes;
+  int? _encodedRawEci;
   QrEcc? _encodedEcc;
 
   void _refreshMatrix() {
-    final data = _config.content.encode();
+    final content = _config.content;
+    final data = content.encode();
+    final raw = content.rawBytes;
+    final eci = content.rawEci;
     final ecc = effectiveEcc;
-    if (data == _encodedData && ecc == _encodedEcc && (_matrix != null || _encodeError != null)) {
+    if (data == _encodedData &&
+        listEquals(raw, _encodedRawBytes) &&
+        eci == _encodedRawEci &&
+        ecc == _encodedEcc &&
+        (_matrix != null || _encodeError != null)) {
       return;
     }
     _encodedData = data;
+    _encodedRawBytes = raw == null ? null : Uint8List.fromList(raw);
+    _encodedRawEci = eci;
     _encodedEcc = ecc;
     try {
-      _matrix = QrMatrixService.encode(data, ecc);
+      _matrix = content.encodeMatrix(ecc);
       _encodeError = null;
     } on QrEncodeException catch (e) {
       _matrix = null;

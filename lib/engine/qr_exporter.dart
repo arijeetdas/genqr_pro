@@ -103,6 +103,7 @@ abstract final class QrExporter {
     final cw = renderer.cardWidth(s);
     final ch = renderer.cardHeight(s);
     final isSketch = config.frameStyle == QrFrameStyle.sketch;
+    final isPolaroid = config.frameStyle == QrFrameStyle.polaroid;
     final clipped = config.frameStyle != QrFrameStyle.card;
     final clipId = '${config.frameStyle.name}Clip';
     if (clipped) {
@@ -273,6 +274,17 @@ abstract final class QrExporter {
           '${_xmlEscape(card.caption)}</text>',
         );
       }
+    } else if (isPolaroid) {
+      final h = ch - cw;
+      final isLightBg = config.transparentBackground ||
+          relativeLuminance(config.backgroundColor.toARGB32()) > 0.35;
+      final fgHex = isLightBg ? '#1E1E1E' : '#FFFFFF';
+      final cy = cw + h * 0.48;
+      body.write(
+        '<text x="${n(cw / 2)}" y="${n(cy)}" dominant-baseline="central" text-anchor="middle" '
+        'font-family="monospace" font-size="${n(cw * 0.028)}" font-weight="700" '
+        'letter-spacing="${n(cw * 0.005)}" fill="$fgHex" fill-opacity="0.72">SCAN QR CODE</text>',
+      );
     }
 
     final out = StringBuffer()
@@ -283,30 +295,107 @@ abstract final class QrExporter {
       )
       ..write('<!-- QR v${matrix.version} · ECC ${matrix.ecc.letter} · ${matrix.size}x${matrix.size} modules -->');
     if (defs.isNotEmpty) out.write('<defs>$defs</defs>');
-    if (isSketch) {
+    if (renderer.hasShadowFrame) {
+      final rx = isSketch ? cw * 0.035 : cw * 0.022;
       out.write(
         '<rect x="${n(sh)}" y="${n(sh)}" width="${n(cw)}" height="${n(ch)}" '
-        'rx="${n(cw * 0.035)}" fill="#1E1E1E"/>',
+        'rx="${n(rx)}" fill="#1E1E1E"/>',
       );
     }
     if (clipped) out.write('<g clip-path="url(#$clipId)">');
     out.write(body);
     if (clipped) out.write('</g>');
-    if (isSketch) {
-      final bw = cw * 0.009;
-      final inset = cw * 0.022;
-      out.write(
-        '<rect x="${n(bw * 0.5)}" y="${n(bw * 0.5)}" width="${n(cw - bw)}" height="${n(ch - bw)}" '
-        'rx="${n(math.max(0, cw * 0.035 - bw * 0.5))}" fill="none" stroke="#1E1E1E" stroke-width="${n(bw)}"/>',
-      );
-      out.write(
-        '<rect x="${n(inset)}" y="${n(inset)}" width="${n(cw - inset * 2)}" height="${n(ch - inset * 2)}" '
-        'rx="${n(math.max(0, cw * 0.035 - inset))}" fill="none" stroke="#1E1E1E" stroke-opacity="0.16" '
-        'stroke-width="${n(math.max(1.0, cw * 0.003))}"/>',
-      );
-    }
+    _writeSvgFrameDecoration(out, renderer, cw, ch, n);
     out.write('</svg>\n');
     return out.toString();
+  }
+
+  static void _writeSvgFrameDecoration(
+    StringBuffer out,
+    QrArtRenderer renderer,
+    double cw,
+    double ch,
+    String Function(double v) n,
+  ) {
+    final fineW = n(math.max(1.0, cw * 0.003));
+    switch (renderer.config.frameStyle) {
+      case QrFrameStyle.card:
+      case QrFrameStyle.rounded:
+      case QrFrameStyle.stamp:
+      case QrFrameStyle.ticket:
+        return;
+      case QrFrameStyle.sketch:
+        final bw = cw * 0.009;
+        final inset = cw * 0.022;
+        out.write(
+          '<rect x="${n(bw * 0.5)}" y="${n(bw * 0.5)}" width="${n(cw - bw)}" height="${n(ch - bw)}" '
+          'rx="${n(math.max(0, cw * 0.035 - bw * 0.5))}" fill="none" stroke="#1E1E1E" stroke-width="${n(bw)}"/>',
+        );
+        out.write(
+          '<rect x="${n(inset)}" y="${n(inset)}" width="${n(cw - inset * 2)}" height="${n(ch - inset * 2)}" '
+          'rx="${n(math.max(0, cw * 0.035 - inset))}" fill="none" stroke="#1E1E1E" stroke-opacity="0.16" '
+          'stroke-width="$fineW"/>',
+        );
+      case QrFrameStyle.chamfer:
+        final bw = cw * 0.008;
+        final outer = SvgPathSink();
+        renderer.buildChamferPath(outer, cw, ch, inset: bw * 0.5);
+        out.write('<path d="$outer" fill="none" stroke="#1E1E1E" stroke-width="${n(bw)}"/>');
+        final inner = SvgPathSink();
+        renderer.buildChamferPath(inner, cw, ch, inset: cw * 0.019);
+        out.write('<path d="$inner" fill="none" stroke="#1E1E1E" stroke-opacity="0.28" stroke-width="$fineW"/>');
+        final studD = cw * 0.038;
+        final studR = cw * 0.0065;
+        final rivets = SvgPathSink();
+        for (final (sx, sy) in [
+          (studD, studD),
+          (cw - studD, studD),
+          (cw - studD, ch - studD),
+          (studD, ch - studD),
+        ]) {
+          Shapes.diamond(rivets, sx, sy, studR);
+        }
+        out.write('<path d="$rivets" fill="#1E1E1E" fill-opacity="0.72"/>');
+      case QrFrameStyle.scallop:
+        final bw = cw * 0.007;
+        final outer = SvgPathSink();
+        renderer.buildScallopPath(outer, cw, ch, inset: bw * 0.5);
+        out.write('<path d="$outer" fill="none" stroke="#1E1E1E" stroke-width="${n(bw)}"/>');
+        final inset = cw * 0.032;
+        out.write(
+          '<rect x="${n(inset)}" y="${n(inset)}" width="${n(cw - inset * 2)}" height="${n(ch - inset * 2)}" '
+          'rx="${n(cw * 0.022)}" fill="none" stroke="#1E1E1E" stroke-opacity="0.25" stroke-width="$fineW"/>',
+        );
+      case QrFrameStyle.plaque:
+        final bw = cw * 0.0085;
+        final outer = SvgPathSink();
+        renderer.buildPlaquePath(outer, cw, ch, inset: bw * 0.5);
+        out.write('<path d="$outer" fill="none" stroke="#1E1E1E" stroke-width="${n(bw)}"/>');
+        final inner = SvgPathSink();
+        renderer.buildPlaquePath(inner, cw, ch, inset: cw * 0.019);
+        out.write('<path d="$inner" fill="none" stroke="#1E1E1E" stroke-opacity="0.28" stroke-width="$fineW"/>');
+        final dotOff = cw * 0.044;
+        final dotR = n(cw * 0.0065);
+        for (final (sx, sy) in [
+          (dotOff, dotOff),
+          (cw - dotOff, dotOff),
+          (cw - dotOff, ch - dotOff),
+          (dotOff, ch - dotOff),
+        ]) {
+          out.write('<circle cx="${n(sx)}" cy="${n(sy)}" r="$dotR" fill="#1E1E1E"/>');
+        }
+      case QrFrameStyle.polaroid:
+        final bw = cw * 0.008;
+        out.write(
+          '<rect x="${n(bw * 0.5)}" y="${n(bw * 0.5)}" width="${n(cw - bw)}" height="${n(ch - bw)}" '
+          'rx="${n(math.max(0, cw * 0.022 - bw * 0.5))}" fill="none" stroke="#1E1E1E" stroke-width="${n(bw)}"/>',
+        );
+        final winInset = cw * 0.026;
+        out.write(
+          '<rect x="${n(winInset)}" y="${n(winInset)}" width="${n(cw - winInset * 2)}" height="${n(cw - winInset * 2)}" '
+          'rx="${n(cw * 0.012)}" fill="none" stroke="#1E1E1E" stroke-opacity="0.22" stroke-width="$fineW"/>',
+        );
+    }
   }
 
   /// Strips path separators / invalid filename characters and any trailing `.png`/`.svg`.

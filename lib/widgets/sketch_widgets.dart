@@ -661,6 +661,7 @@ class SketchChoiceChips<T> extends StatelessWidget {
     required this.onSelected,
     this.isLocked,
     this.onLockedTap,
+    this.onLockedOption,
     this.enabled = true,
     this.leadingOf,
   });
@@ -671,6 +672,7 @@ class SketchChoiceChips<T> extends StatelessWidget {
   final ValueChanged<T> onSelected;
   final bool Function(T)? isLocked;
   final VoidCallback? onLockedTap;
+  final ValueChanged<T>? onLockedOption;
   final bool enabled;
   final Widget? Function(T)? leadingOf;
 
@@ -689,7 +691,11 @@ class SketchChoiceChips<T> extends StatelessWidget {
             leading: leadingOf?.call(o),
             onTap: () {
               if (isLocked?.call(o) ?? false) {
-                onLockedTap?.call();
+                if (onLockedOption != null) {
+                  onLockedOption!(o);
+                } else {
+                  onLockedTap?.call();
+                }
               } else if (enabled) {
                 onSelected(o);
               }
@@ -1354,6 +1360,14 @@ Future<void> showProUpgradeDialog(BuildContext context, {ProFeature? feature}) {
               onTap: () => _openReleases(context),
             ),
           ],
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'GenQR Pro is completely free of cost and is currently available for the above platforms.',
+          style: theme.bodyMedium!.copyWith(
+            fontWeight: FontWeight.w800,
+            color: SketchColors.ink,
+          ),
         ),
         const SizedBox(height: 16),
         Align(

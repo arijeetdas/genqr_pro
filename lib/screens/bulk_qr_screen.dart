@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/qr_art_painter.dart';
@@ -57,6 +60,8 @@ class _BulkQrScreenState extends State<BulkQrScreen> {
         return QrContent(type: type, smsNumber: '+91 90000 0000$n', smsMessage: 'Hi #$n');
       case QrContentType.vcard:
         return QrContent(type: type, vcFirstName: 'Guest', vcLastName: '$n');
+      case QrContentType.others:
+        return QrContent(type: type, rawBytes: Uint8List.fromList(utf8.encode('RAW-$n')));
     }
   }
 
@@ -79,7 +84,7 @@ class _BulkQrScreenState extends State<BulkQrScreen> {
 
   void _proceedFromDetails() {
     for (var i = 0; i < _contents.length; i++) {
-      if (_contents[i].encode().isEmpty) {
+      if (!_contents[i].hasPayload) {
         showSketchToast(context, 'Please fill details for QR #${i + 1}', error: true);
         return;
       }
@@ -99,10 +104,9 @@ class _BulkQrScreenState extends State<BulkQrScreen> {
   }
 
   QrMatrix? _tryEncode(QrDesignConfig cfg) {
-    final payload = cfg.content.encode();
-    if (payload.isEmpty) return null;
+    if (!cfg.content.hasPayload) return null;
     try {
-      return QrMatrixService.encode(payload, cfg.effectiveEcc(hasImage: false));
+      return cfg.content.encodeMatrix(cfg.effectiveEcc(hasImage: false));
     } on QrEncodeException {
       return null;
     }
@@ -230,7 +234,7 @@ class _BulkQrScreenState extends State<BulkQrScreen> {
                           icon: Icons.check,
                           compact: true,
                           onPressed: () {
-                            if (draft.content.encode().isEmpty) {
+                            if (!draft.content.hasPayload) {
                               showSketchToast(ctx, 'Content cannot be empty', error: true);
                               return;
                             }
@@ -910,6 +914,13 @@ class _BatchContentFieldsState extends State<_BatchContentFields> {
             const SizedBox(height: 8),
             _tf('vp', 'Phone', q.vcPhone, (c, v) => c.copyWith(vcPhone: v), keyboard: TextInputType.phone),
           ],
+        );
+      case QrContentType.others:
+        return Text(
+          q.hasRawBytes
+              ? 'Raw binary payload (${q.rawBytes!.length} B): ${q.encode()}'
+              : 'Raw payload',
+          style: SketchFonts.monoStyle.copyWith(fontSize: 12),
         );
     }
   }

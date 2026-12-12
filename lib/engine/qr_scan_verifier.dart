@@ -2,12 +2,12 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show immutable;
-import 'package:zxing2/qrcode.dart';
+import 'package:flutter/foundation.dart' show immutable, listEquals;
 
 import '../models/qr_design_config.dart';
 import 'image_sampler.dart';
 import 'qr_art_painter.dart';
+import 'qr_clone_service.dart';
 import 'qr_matrix_service.dart';
 
 @immutable
@@ -17,16 +17,22 @@ class ScanVerifyResult {
     required this.decodedData,
     required this.matched,
     required this.report,
+    this.expectedBytes,
+    this.decodedBytes,
+    this.byteExact = false,
     this.error,
   });
 
   final String expectedData;
   final String? decodedData;
+  final Uint8List? expectedBytes;
+  final Uint8List? decodedBytes;
   final bool matched;
+  final bool byteExact;
   final ScanSafetyReport report;
   final String? error;
 
-  bool get unreadable => decodedData == null;
+  bool get unreadable => decodedData == null && decodedBytes == null;
 }
 
 @immutable
@@ -48,20 +54,27 @@ class ScanOptimizeResult {
 /// [QrArtRenderer] + `zxing2`.
 abstract final class QrScanVerifier {
   /// Renders [config] off-screen at a lightweight probe resolution directly to
-  /// RGBA pixels and decodes it with ZXing, comparing against the user's encoded
-  /// payload.
+  /// RGBA pixels and decodes it with ZXing, verifying preserved raw payload
+  /// bytes byte-for-byte when [QrContent.hasRawBytes] is true (as well as
+  /// matching encoded payloads).
   static Future<ScanVerifyResult> verify(
     QrDesignConfig config, {
     QrSourceImage? image,
     QrSourceImage? bgImage,
     int probeSize = 384,
   }) async {
-    final expected = config.content.encode();
+    final hasRaw = config.content.hasRawBytes;
+    final expectedBytes = config.content.resolvedRawBytes();
+    final expectedText = config.content.encode();
+    final expectedPreview =
+        hasRaw ? QrContent.formatRawBytesPreview(expectedBytes) : expectedText;
     final hasImg = image != null;
-    if (expected.isEmpty) {
+
+    if (expectedBytes.isEmpty) {
       return ScanVerifyResult(
         expectedData: '',
         decodedData: null,
+        expectedBytes: expectedBytes,
         matched: false,
         report: ScanSafetyReport.evaluate(config, hasImage: hasImg),
         error: 'Content is empty.',
@@ -70,14 +83,14 @@ abstract final class QrScanVerifier {
 
     late final QrMatrix matrix;
     try {
-      matrix = QrMatrixService.encode(
-        expected,
+      matrix = config.content.encodeMatrix(
         config.effectiveEcc(hasImage: hasImg && config.imageMode != ImageMode.none),
       );
     } on QrEncodeException catch (e) {
       return ScanVerifyResult(
-        expectedData: expected,
+        expectedData: expectedPreview,
         decodedData: null,
+        expectedBytes: expectedBytes,
         matched: false,
         report: ScanSafetyReport.evaluate(config, hasImage: hasImg),
         error: e.message,
@@ -118,50 +131,45 @@ abstract final class QrScanVerifier {
     rendered.dispose();
     if (byteData == null) {
       return ScanVerifyResult(
-        expectedData: expected,
+        expectedData: expectedPreview,
         decodedData: null,
+        expectedBytes: expectedBytes,
         matched: false,
         report: report,
         error: 'Could not sample rendered QR pixels.',
       );
     }
 
-    final decoded = decodeRgba(byteData.buffer.asUint8List(), width, height);
+    final decoded = QrCloneService.decodePayloadRgba(
+      byteData.buffer.asUint8List(),
+      width,
+      height,
+    );
+    final decodedBytes = decoded?.rawBytes;
+    final byteExact =
+        decodedBytes != null && listEquals(decodedBytes, expectedBytes);
+    final decodedPreview = decoded == null
+        ? null
+        : (hasRaw ? decoded.displayText : decoded.rawText);
+    final matched = hasRaw
+        ? byteExact
+        : (byteExact || (decoded != null && decoded.rawText == expectedText));
+
     return ScanVerifyResult(
-      expectedData: expected,
-      decodedData: decoded,
-      matched: decoded == expected,
+      expectedData: expectedPreview,
+      decodedData: decodedPreview,
+      expectedBytes: expectedBytes,
+      decodedBytes: decodedBytes,
+      matched: matched,
+      byteExact: byteExact,
       report: report,
     );
   }
 
   /// Decodes raw RGBA pixel buffer via pure-Dart ZXing.
   static String? decodeRgba(Uint8List rgba, int width, int height) {
-    final count = width * height;
-    final px = Int32List(count);
-    for (var i = 0; i < count; i++) {
-      final base = i * 4;
-      final a = rgba[base + 3];
-      if (a == 255) {
-        px[i] = (0xFF << 24) | (rgba[base] << 16) | (rgba[base + 1] << 8) | rgba[base + 2];
-      } else {
-        final af = a / 255.0;
-        int ch(int v) => (v * af + 255.0 * (1.0 - af)).round();
-        px[i] = (0xFF << 24) | (ch(rgba[base]) << 16) | (ch(rgba[base + 1]) << 8) | ch(rgba[base + 2]);
-      }
-    }
-
-    final source = RGBLuminanceSource(width, height, px);
-    final hints = DecodeHints()..put(DecodeHintType.tryHarder);
-    try {
-      return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)), hints: hints).text;
-    } on ReaderException {
-      try {
-        return QRCodeReader().decode(BinaryBitmap(GlobalHistogramBinarizer(source)), hints: hints).text;
-      } on ReaderException {
-        return null;
-      }
-    }
+    final px = QrCloneService.rgbaToLuminancePixels(rgba, width, height);
+    return QrCloneService.decodePixels(px, width, height)?.text;
   }
 
   /// Progressively applies the smallest changes needed to make [config] scan

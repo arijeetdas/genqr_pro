@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../config/app_brand.dart';
 import '../engine/qr_art_painter.dart';
+import '../engine/qr_clone_service.dart';
 import '../engine/qr_exporter.dart';
 import '../engine/qr_scan_verifier.dart';
 import '../models/qr_design_config.dart';
@@ -195,7 +196,7 @@ class _StudioScreenState extends State<StudioScreen> {
 
   Widget _tabBody({double? maxWidth}) {
     final sections = switch (_tab) {
-      0 => [_ContentForm(controller: c, onLocked: _locked)],
+      0 => [_ContentForm(controller: c, onLocked: _locked, onCloneQr: _cloneFromQrImage)],
       1 => _shapeTab(),
       2 => _colorTab(),
       3 => _imageTab(),
@@ -406,13 +407,16 @@ class _StudioScreenState extends State<StudioScreen> {
 
   // ----------------------------------------------------------------- image --
 
-  Future<void> _pickImageBytes(Future<void> Function(Uint8List bytes) onBytes) async {
+  Future<void> _pickImageBytes(
+    Future<void> Function(Uint8List bytes) onBytes, {
+    bool fullResolution = false,
+  }) async {
     try {
       final file = await ImagePicker().pickImage(
         source: ImageSource.gallery,
-        maxWidth: 2048,
-        maxHeight: 2048,
-        imageQuality: 92,
+        maxWidth: fullResolution ? null : 2048,
+        maxHeight: fullResolution ? null : 2048,
+        imageQuality: fullResolution ? null : 92,
       );
       if (file == null) return;
       final bytes = await file.readAsBytes();
@@ -427,6 +431,109 @@ class _StudioScreenState extends State<StudioScreen> {
 
   Future<void> _pickImage() => _pickImageBytes(c.setImageBytes);
   Future<void> _pickBgImage() => _pickImageBytes(c.setBgImageBytes);
+
+  Future<void> _cloneFromQrImage() async {
+    if (!isPro) {
+      _locked(ProFeature.qrClone);
+      return;
+    }
+    await _pickImageBytes(
+      (bytes) async {
+        final analysis = await QrCloneService.analyzeImageBytes(
+          bytes,
+          allowProTypes: isPro,
+        );
+        if (!mounted) return;
+        switch (analysis.status) {
+          case QrCloneStatus.noneFound:
+            final retry = await _showClonePrecheckDialog(
+              icon: Icons.search_off,
+              title: 'No QR code found',
+              message:
+                  'Could not detect a readable QR code inside this image. Please select a clearer image containing one QR code.',
+              retryLabel: 'Pick Another Image',
+              accentColor: SketchColors.paper,
+            );
+            if (retry == true && mounted) {
+              await _cloneFromQrImage();
+            }
+            return;
+          case QrCloneStatus.multipleFound:
+            final retry = await _showClonePrecheckDialog(
+              icon: Icons.filter_2_outlined,
+              title: 'Multiple QR codes detected',
+              message:
+                  'This image contains multiple (${analysis.detectedCount}) QR codes. Please import an image that has only one QR code.',
+              retryLabel: 'Import Single-QR Image',
+              accentColor: SketchColors.yellow,
+            );
+            if (retry == true && mounted) {
+              await _cloneFromQrImage();
+            }
+            return;
+          case QrCloneStatus.singleFound:
+            final cloned = analysis.suggestedContent;
+            final payload = analysis.payload;
+            if (cloned == null || payload == null) return;
+            c.updateContent((_) => cloned);
+            showSketchToast(
+              context,
+              'Cloned as ${cloned.type.label} · ${payload.rawBytes.length} raw bytes preserved',
+            );
+            return;
+        }
+      },
+      fullResolution: true,
+    );
+  }
+
+  Future<bool?> _showClonePrecheckDialog({
+    required IconData icon,
+    required String title,
+    required String message,
+    required String retryLabel,
+    required Color accentColor,
+  }) {
+    return showSketchDialog<bool>(context, (ctx) {
+      final theme = Theme.of(ctx).textTheme;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 22, color: SketchColors.ink),
+              const SizedBox(width: 10),
+              Expanded(child: Text(title, style: theme.titleLarge)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(message, style: theme.bodyMedium),
+          const SizedBox(height: 18),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            alignment: WrapAlignment.end,
+            children: [
+              SketchButton(
+                label: 'Cancel',
+                color: Colors.white,
+                compact: true,
+                onPressed: () => Navigator.of(ctx).pop(false),
+              ),
+              SketchButton(
+                label: retryLabel,
+                icon: Icons.upload_file_outlined,
+                color: accentColor,
+                compact: true,
+                onPressed: () => Navigator.of(ctx).pop(true),
+              ),
+            ],
+          ),
+        ],
+      );
+    });
+  }
 
   List<Widget> _imageTab() {
     final cfg = c.config;
@@ -999,6 +1106,8 @@ class _StudioScreenState extends State<StudioScreen> {
             options: QrFrameStyle.values,
             selected: cfg.frameStyle,
             labelOf: (f) => f.label,
+            isLocked: (f) => f.isPro && !isPro,
+            onLockedTap: () => _locked(ProFeature.premiumFrames),
             onSelected: (f) => c.update((x) => x.copyWith(frameStyle: f)),
           ),
           const SizedBox(height: 12),
@@ -1045,7 +1154,7 @@ class _StudioScreenState extends State<StudioScreen> {
                 ? 'Vector · scales to any print size'
                       '${cfg.frameStyle != QrFrameStyle.card ? ' · ${cfg.frameStyle.label.toLowerCase()}' : ''}'
                       '${QrArtRenderer.hasFooterCard(cfg) ? ' · card label' : ''}'
-                : '${cfg.exportSize}×${QrArtRenderer.hasFooterCard(cfg) ? (cfg.exportSize * (1 + QrArtRenderer.standeeExtraFraction)).round() : cfg.exportSize} px · ≈ ${cm.toStringAsFixed(1)} cm at 300 dpi'
+                : '${cfg.exportSize}×${(cfg.exportSize * (1 + QrArtRenderer.extraBottomFraction(cfg))).round()} px · ≈ ${cm.toStringAsFixed(1)} cm at 300 dpi'
                       '${cfg.frameStyle != QrFrameStyle.card ? ' · ${cfg.frameStyle.label.toLowerCase()}' : ''}'
                       '${cfg.transparentBackground ? ' · transparent' : ''}',
             style: textStyle.copyWith(color: SketchColors.inkSoft),
@@ -1251,7 +1360,9 @@ class _StudioScreenState extends State<StudioScreen> {
                             child: Text(
                               optimizeResult != null && optimizeResult!.changes.isNotEmpty
                                   ? 'Optimised & Verified (${verifyResult!.report.ratio.toStringAsFixed(1)}:1)'
-                                  : 'Verified · Exact data match (${verifyResult!.report.ratio.toStringAsFixed(1)}:1)',
+                                  : (c.config.content.hasRawBytes || verifyResult!.byteExact)
+                                      ? 'Verified · Exact raw bytes (${verifyResult!.expectedBytes?.length ?? 0} B · ${verifyResult!.report.ratio.toStringAsFixed(1)}:1)'
+                                      : 'Verified · Exact data match (${verifyResult!.report.ratio.toStringAsFixed(1)}:1)',
                               style: theme.labelLarge!.copyWith(fontSize: 12.5),
                             ),
                           ),
@@ -1284,7 +1395,9 @@ class _StudioScreenState extends State<StudioScreen> {
                       Text(
                         verifyResult!.unreadable
                             ? 'Scan check failed: could not decode QR pixels.'
-                            : 'Mismatch: decoded "${verifyResult!.decodedData}" instead of expected payload.',
+                            : c.config.content.hasRawBytes
+                                ? 'Mismatch: decoded bytes (${verifyResult!.decodedBytes?.length ?? 0} B) did not match preserved raw bytes (${verifyResult!.expectedBytes?.length ?? 0} B).'
+                                : 'Mismatch: decoded "${verifyResult!.decodedData}" instead of expected payload.',
                         style: theme.labelLarge!.copyWith(fontSize: 12.5, color: SketchColors.ink),
                       ),
                       const SizedBox(height: 6),
@@ -2021,10 +2134,15 @@ class _SubjectOutlinePainter extends CustomPainter {
 // ===========================================================================
 
 class _ContentForm extends StatefulWidget {
-  const _ContentForm({required this.controller, required this.onLocked});
+  const _ContentForm({
+    required this.controller,
+    required this.onLocked,
+    this.onCloneQr,
+  });
 
   final QrStudioController controller;
   final void Function(ProFeature) onLocked;
+  final VoidCallback? onCloneQr;
 
   @override
   State<_ContentForm> createState() => _ContentFormState();
@@ -2075,7 +2193,7 @@ class _ContentFormState extends State<_ContentForm> {
       keyboardType: keyboard,
       maxLines: maxLines,
       obscure: obscure,
-      onChanged: (v) => c.updateContent((q) => apply(q, v)),
+      onChanged: (v) => c.updateContent((q) => apply(q, v).copyWith(clearRawBytes: true)),
     );
   }
 
@@ -2085,26 +2203,94 @@ class _ContentFormState extends State<_ContentForm> {
     final theme = Theme.of(context).textTheme;
     final encoded = q.encode();
     final m = c.matrix;
+    final byteCount = q.rawBytes?.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SketchCard(
           title: 'What should it open?',
+          trailing: SketchButton(
+            label: 'QR Clone',
+            icon: c.isPro ? Icons.qr_code_scanner : Icons.lock_outline,
+            color: c.isPro ? SketchColors.cyan : SketchColors.paperDeep,
+            compact: true,
+            busy: c.busy,
+            onPressed: c.busy
+                ? null
+                : (c.isPro ? widget.onCloneQr : () => widget.onLocked(ProFeature.qrClone)),
+          ),
           child: SketchChoiceChips<QrContentType>(
             options: QrContentType.values,
             selected: q.type,
             labelOf: (t) => t.label,
             isLocked: (t) => t.isPro && !c.isPro,
-            onLockedTap: () => widget.onLocked(ProFeature.extraContentTypes),
-            onSelected: (t) => c.updateContent((x) => x.copyWith(type: t)),
+            onLockedOption: (t) => widget.onLocked(
+              t == QrContentType.others ? ProFeature.qrClone : ProFeature.extraContentTypes,
+            ),
+            onSelected: (t) => c.updateContent(
+              (x) => x.type == t ? x : x.copyWith(type: t, clearRawBytes: true),
+            ),
           ),
         ),
         const SizedBox(height: 16),
         SketchCard(
           title: q.type.label,
+          trailing: q.hasRawBytes
+              ? GestureDetector(
+                  onTap: () => c.updateContent(
+                    (x) => x.type == QrContentType.others
+                        ? const QrContent(type: QrContentType.others)
+                        : x.copyWith(clearRawBytes: true),
+                  ),
+                  child: Tooltip(
+                    message: 'Clear cloned raw bytes',
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: sketchBox(
+                        color: const Color(0xFFE5F8F6),
+                        shadow: Offset.zero,
+                        radius: 3,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'RAW ${byteCount!} B',
+                            style: SketchFonts.monoStyle.copyWith(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.close, size: 12, color: SketchColors.ink),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              : null,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (q.hasRawBytes && q.type != QrContentType.others) ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: sketchBox(color: const Color(0xFFE5F8F6), shadow: Offset.zero, radius: 3),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.lock_outline, size: 15, color: SketchColors.ink),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Exact raw bytes preserved (${byteCount!} B${q.rawEci != null ? ' · ECI ${q.rawEci}' : ''}). Editing a field above clears the byte lock.',
+                          style: theme.bodySmall!.copyWith(fontSize: 11.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               ..._fieldsFor(q),
               const SizedBox(height: 4),
               Container(
@@ -2117,7 +2303,10 @@ class _ContentFormState extends State<_ContentForm> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('PAYLOAD', style: theme.labelSmall!.copyWith(color: SketchColors.inkSoft)),
+                    Text(
+                      q.hasRawBytes ? 'RAW PAYLOAD (PRESERVED)' : 'PAYLOAD',
+                      style: theme.labelSmall!.copyWith(color: SketchColors.inkSoft),
+                    ),
                     const SizedBox(height: 4),
                     Text(
                       encoded.isEmpty ? '—' : encoded,
@@ -2128,10 +2317,10 @@ class _ContentFormState extends State<_ContentForm> {
                     const SizedBox(height: 6),
                     Text(
                       c.encodeError ??
-                          '${encoded.length} chars${m == null ? '' : ' · version ${m.version} · ${m.size}×${m.size}'}',
+                          '${q.hasRawBytes ? '${byteCount!} raw bytes' : '${encoded.length} chars'}${m == null ? '' : ' · version ${m.version} · ${m.size}×${m.size}'}',
                       style: SketchFonts.monoStyle.copyWith(
                         fontSize: 11,
-                        color: c.encodeError != null && encoded.isNotEmpty
+                        color: c.encodeError != null && (encoded.isNotEmpty || q.hasRawBytes)
                             ? SketchColors.coral
                             : SketchColors.inkSoft,
                       ),
@@ -2180,13 +2369,13 @@ class _ContentFormState extends State<_ContentForm> {
             options: WifiSecurity.values,
             selected: q.wifiSecurity,
             labelOf: (s) => s.label,
-            onSelected: (s) => c.updateContent((x) => x.copyWith(wifiSecurity: s)),
+            onSelected: (s) => c.updateContent((x) => x.copyWith(wifiSecurity: s, clearRawBytes: true)),
           ),
           const SizedBox(height: 6),
           SketchToggle(
             label: 'Hidden network',
             value: q.wifiHidden,
-            onChanged: (v) => c.updateContent((x) => x.copyWith(wifiHidden: v)),
+            onChanged: (v) => c.updateContent((x) => x.copyWith(wifiHidden: v, clearRawBytes: true)),
           ),
           const SizedBox(height: 6),
         ];
@@ -2206,7 +2395,7 @@ class _ContentFormState extends State<_ContentForm> {
             label: 'Include tel: prefix',
             subtitle: 'Disable if your dialer converts "tel" into 835',
             value: q.phoneIncludeTel,
-            onChanged: (v) => c.updateContent((x) => x.copyWith(phoneIncludeTel: v)),
+            onChanged: (v) => c.updateContent((x) => x.copyWith(phoneIncludeTel: v, clearRawBytes: true)),
           ),
           const SizedBox(height: 6),
         ];
@@ -2236,7 +2425,7 @@ class _ContentFormState extends State<_ContentForm> {
                   text: v,
                   selection: TextSelection.collapsed(offset: v.length),
                 );
-                c.updateContent((x) => x.copyWith(upiAmount: v));
+                c.updateContent((x) => x.copyWith(upiAmount: v, clearRawBytes: true));
               },
             ),
           ),
@@ -2271,6 +2460,67 @@ class _ContentFormState extends State<_ContentForm> {
               icon: Icons.link, keyboard: TextInputType.url),
           _field('vadr', 'Address', q.vcAddress, (x, v) => x.copyWith(vcAddress: v),
               icon: Icons.place_outlined, maxLines: 2),
+        ];
+      case QrContentType.others:
+        final raw = q.rawBytes;
+        if (raw == null || raw.isEmpty) {
+          return [
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(12),
+              decoration: sketchBox(color: SketchColors.paper, shadow: Offset.zero, radius: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'No raw payload loaded yet',
+                    style: Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 13),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Import a QR code using QR Clone to preserve encrypted, binary, or unsupported custom QR data without losing a single byte.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 10),
+                  SketchButton(
+                    label: 'Import QR Image',
+                    icon: c.isPro ? Icons.qr_code_scanner : Icons.lock_outline,
+                    color: c.isPro ? SketchColors.cyan : SketchColors.paperDeep,
+                    compact: true,
+                    busy: c.busy,
+                    onPressed: c.busy
+                        ? null
+                        : (c.isPro ? widget.onCloneQr : () => widget.onLocked(ProFeature.qrClone)),
+                  ),
+                ],
+              ),
+            ),
+          ];
+        }
+        final hexDump = raw
+            .take(64)
+            .map((b) => b.toRadixString(16).padLeft(2, '0').toUpperCase())
+            .join(' ');
+        return [
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(10),
+            decoration: sketchBox(color: const Color(0xFFFFF8E1), shadow: Offset.zero, radius: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'ENCRYPTED / RAW BYTES (${raw.length} BYTES${q.rawEci != null ? ' · ECI ${q.rawEci}' : ''})',
+                  style: SketchFonts.monoStyle.copyWith(fontSize: 11, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  raw.length > 64 ? '$hexDump …' : hexDump,
+                  style: SketchFonts.monoStyle.copyWith(fontSize: 11, color: SketchColors.inkSoft),
+                ),
+              ],
+            ),
+          ),
         ];
     }
   }
