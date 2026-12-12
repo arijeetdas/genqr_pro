@@ -151,14 +151,16 @@ abstract final class QrScanVerifier {
       }
     }
 
+    final source = RGBLuminanceSource(width, height, px);
+    final hints = DecodeHints()..put(DecodeHintType.tryHarder);
     try {
-      final result = QRCodeReader().decode(
-        BinaryBitmap(HybridBinarizer(RGBLuminanceSource(width, height, px))),
-        hints: DecodeHints()..put(DecodeHintType.tryHarder),
-      );
-      return result.text;
+      return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)), hints: hints).text;
     } on ReaderException {
-      return null;
+      try {
+        return QRCodeReader().decode(BinaryBitmap(GlobalHistogramBinarizer(source)), hints: hints).text;
+      } on ReaderException {
+        return null;
+      }
     }
   }
 
