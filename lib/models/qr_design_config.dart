@@ -122,15 +122,34 @@ enum QrFrameStyle {
   chamfer('Chamfer', isPro: true),
   polaroid('Polaroid', isPro: true),
   scallop('Scallop', isPro: true),
-  plaque('Plaque', isPro: true);
+  plaque('Plaque', isPro: true),
+  bubble('Bubble', isPro: true);
 
   const QrFrameStyle(this.label, {this.isPro = false});
   final String label;
   final bool isPro;
 }
 
+enum OutlinePlacement {
+  beneath('Beneath'),
+  above('Above'),
+  both('Both');
+
+  const OutlinePlacement(this.label);
+  final String label;
+}
+
+enum OutlineAlign {
+  left('Left'),
+  center('Center'),
+  right('Right');
+
+  const OutlineAlign(this.label);
+  final String label;
+}
+
 enum BackgroundMode {
-  color('Color'),
+  color('Solid'),
   gradient('Gradient', isPro: true),
   image('Image', isPro: true);
 
@@ -655,6 +674,138 @@ class QrFill {
 }
 
 // ---------------------------------------------------------------------------
+// Outline banner slot (Above / Beneath QR)
+// ---------------------------------------------------------------------------
+
+@immutable
+class QrOutlineSlot {
+  const QrOutlineSlot({
+    this.text = 'SCAN ME',
+    this.align = OutlineAlign.center,
+    this.bold = true,
+    this.italic = false,
+    this.sketchStyle = false,
+    this.textFill = const QrFill.solid(kInk),
+    this.textScale = 1.0,
+    this.textOffsetX = 0.0,
+    this.textOffsetY = 0.0,
+    this.imageScale = 1.0,
+    this.imageOffsetX = -0.70,
+    this.imageOffsetY = 0.0,
+  });
+
+  final String text;
+  final OutlineAlign align;
+  final bool bold;
+  final bool italic;
+  final bool sketchStyle;
+  final QrFill textFill;
+  final double textScale;
+  final double textOffsetX;
+  final double textOffsetY;
+  final double imageScale;
+  final double imageOffsetX;
+  final double imageOffsetY;
+
+  QrOutlineSlot copyWith({
+    String? text,
+    OutlineAlign? align,
+    bool? bold,
+    bool? italic,
+    bool? sketchStyle,
+    QrFill? textFill,
+    double? textScale,
+    double? textOffsetX,
+    double? textOffsetY,
+    double? imageScale,
+    double? imageOffsetX,
+    double? imageOffsetY,
+  }) {
+    return QrOutlineSlot(
+      text: text ?? this.text,
+      align: align ?? this.align,
+      bold: bold ?? this.bold,
+      italic: italic ?? this.italic,
+      sketchStyle: sketchStyle ?? this.sketchStyle,
+      textFill: textFill ?? this.textFill,
+      textScale: (textScale ?? this.textScale).clamp(0.6, 1.6),
+      textOffsetX: (textOffsetX ?? this.textOffsetX).clamp(-1.0, 1.0),
+      textOffsetY: (textOffsetY ?? this.textOffsetY).clamp(-1.0, 1.0),
+      imageScale: (imageScale ?? this.imageScale).clamp(0.4, 1.8),
+      imageOffsetX: (imageOffsetX ?? this.imageOffsetX).clamp(-1.0, 1.0),
+      imageOffsetY: (imageOffsetY ?? this.imageOffsetY).clamp(-1.0, 1.0),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'text': text,
+    'align': align.name,
+    'bold': bold,
+    'italic': italic,
+    'sketchStyle': sketchStyle,
+    'textFill': textFill.toJson(),
+    'textScale': textScale,
+    'textOffsetX': textOffsetX,
+    'textOffsetY': textOffsetY,
+    'imageScale': imageScale,
+    'imageOffsetX': imageOffsetX,
+    'imageOffsetY': imageOffsetY,
+  };
+
+  factory QrOutlineSlot.fromJson(Map<String, dynamic> json) => QrOutlineSlot(
+    text: (json['text'] as String?) ?? 'SCAN ME',
+    align: OutlineAlign.values.firstWhere(
+      (e) => e.name == json['align'],
+      orElse: () => OutlineAlign.center,
+    ),
+    bold: (json['bold'] as bool?) ?? true,
+    italic: (json['italic'] as bool?) ?? false,
+    sketchStyle: (json['sketchStyle'] as bool?) ?? false,
+    textFill: json['textFill'] is Map<String, dynamic>
+        ? QrFill.fromJson(json['textFill'] as Map<String, dynamic>)
+        : const QrFill.solid(kInk),
+    textScale: ((json['textScale'] as num?) ?? 1.0).toDouble(),
+    textOffsetX: ((json['textOffsetX'] as num?) ?? 0.0).toDouble(),
+    textOffsetY: ((json['textOffsetY'] as num?) ?? 0.0).toDouble(),
+    imageScale: ((json['imageScale'] as num?) ?? 1.0).toDouble(),
+    imageOffsetX: ((json['imageOffsetX'] as num?) ?? -0.70).toDouble(),
+    imageOffsetY: ((json['imageOffsetY'] as num?) ?? 0.0).toDouble(),
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is QrOutlineSlot &&
+      other.text == text &&
+      other.align == align &&
+      other.bold == bold &&
+      other.italic == italic &&
+      other.sketchStyle == sketchStyle &&
+      other.textFill == textFill &&
+      other.textScale == textScale &&
+      other.textOffsetX == textOffsetX &&
+      other.textOffsetY == textOffsetY &&
+      other.imageScale == imageScale &&
+      other.imageOffsetX == imageOffsetX &&
+      other.imageOffsetY == imageOffsetY;
+
+  @override
+  int get hashCode => Object.hash(
+    text,
+    align,
+    bold,
+    italic,
+    sketchStyle,
+    textFill,
+    textScale,
+    textOffsetX,
+    textOffsetY,
+    imageScale,
+    imageOffsetX,
+    imageOffsetY,
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Design configuration (immutable)
 // ---------------------------------------------------------------------------
 
@@ -714,6 +865,21 @@ class QrDesignConfig {
     this.frameStyle = QrFrameStyle.card,
     this.upiStandeeLabel = false,
     this.wifiLabel = false,
+    this.outlineEnabled = false,
+    this.outlineFillMode = BackgroundMode.color,
+    this.outlineColor = kWhite,
+    this.outlineFill = const QrFill(
+      kind: FillKind.linear,
+      colors: [ui.Color(0xFF14365A), ui.Color(0xFF0B6E4F)],
+    ),
+    this.outlineImageOpacity = 1.0,
+    this.outlineImageZoom = 1.0,
+    this.outlineImageOffsetX = 0.0,
+    this.outlineImageOffsetY = 0.0,
+    this.outlinePlacement = OutlinePlacement.beneath,
+    this.pointerPosition = 0.48,
+    this.outlineAbove = const QrOutlineSlot(text: 'GENQR STUDIO'),
+    this.outlineBeneath = const QrOutlineSlot(text: 'SCAN ME'),
   });
 
   final QrContent content;
@@ -792,6 +958,38 @@ class QrDesignConfig {
   final bool upiStandeeLabel;
   final bool wifiLabel;
 
+  /// Outer frame bezel & banner system (Above / Beneath / Both).
+  final bool outlineEnabled;
+  final BackgroundMode outlineFillMode;
+  final ui.Color outlineColor;
+  final QrFill outlineFill;
+  final double outlineImageOpacity;
+  final double outlineImageZoom;
+  final double outlineImageOffsetX;
+  final double outlineImageOffsetY;
+  final OutlinePlacement outlinePlacement;
+  /// Horizontal normalized pointer anchor for `QrFrameStyle.bubble` (`-1..1`).
+  final double pointerPosition;
+  final QrOutlineSlot outlineAbove;
+  final QrOutlineSlot outlineBeneath;
+
+  bool get isUpiStandeeActive =>
+      outlineEnabled && content.type == QrContentType.upi && upiStandeeLabel;
+  bool get isWifiLabelActive =>
+      outlineEnabled && content.type == QrContentType.wifi && wifiLabel;
+  bool get hasAboveSlot =>
+      outlineEnabled &&
+      (outlinePlacement == OutlinePlacement.above || outlinePlacement == OutlinePlacement.both);
+  bool get hasBeneathSlot =>
+      outlineEnabled &&
+      (outlinePlacement == OutlinePlacement.beneath || outlinePlacement == OutlinePlacement.both);
+
+  /// Active outline fill (gradient when [outlineFillMode] is gradient, else solid [outlineColor]).
+  QrFill get effectiveOutlineFill =>
+      outlineFillMode == BackgroundMode.gradient && outlineFill.isGradient
+          ? outlineFill
+          : QrFill.solid(outlineColor);
+
   ImageAdjust get imageAdjust => ImageAdjust(
     brightness: imageBrightness,
     contrast: imageContrast,
@@ -863,6 +1061,18 @@ class QrDesignConfig {
     QrFrameStyle? frameStyle,
     bool? upiStandeeLabel,
     bool? wifiLabel,
+    bool? outlineEnabled,
+    BackgroundMode? outlineFillMode,
+    ui.Color? outlineColor,
+    QrFill? outlineFill,
+    double? outlineImageOpacity,
+    double? outlineImageZoom,
+    double? outlineImageOffsetX,
+    double? outlineImageOffsetY,
+    OutlinePlacement? outlinePlacement,
+    double? pointerPosition,
+    QrOutlineSlot? outlineAbove,
+    QrOutlineSlot? outlineBeneath,
   }) {
     return QrDesignConfig(
       content: content ?? this.content,
@@ -912,16 +1122,32 @@ class QrDesignConfig {
       frameStyle: frameStyle ?? this.frameStyle,
       upiStandeeLabel: upiStandeeLabel ?? this.upiStandeeLabel,
       wifiLabel: wifiLabel ?? this.wifiLabel,
+      outlineEnabled: outlineEnabled ?? this.outlineEnabled,
+      outlineFillMode: outlineFillMode ?? this.outlineFillMode,
+      outlineColor: outlineColor ?? this.outlineColor,
+      outlineFill: outlineFill ?? this.outlineFill,
+      outlineImageOpacity: (outlineImageOpacity ?? this.outlineImageOpacity).clamp(0.10, 1.0),
+      outlineImageZoom: (outlineImageZoom ?? this.outlineImageZoom).clamp(0.5, 3.0),
+      outlineImageOffsetX: (outlineImageOffsetX ?? this.outlineImageOffsetX).clamp(-1.0, 1.0),
+      outlineImageOffsetY: (outlineImageOffsetY ?? this.outlineImageOffsetY).clamp(-1.0, 1.0),
+      outlinePlacement: outlinePlacement ?? this.outlinePlacement,
+      pointerPosition: (pointerPosition ?? this.pointerPosition).clamp(-1.0, 1.0),
+      outlineAbove: outlineAbove ?? this.outlineAbove,
+      outlineBeneath: outlineBeneath ?? this.outlineBeneath,
     );
   }
 
   /// Strips everything the free tier cannot use.
   QrDesignConfig gatedForFreeTier() {
     QrFill solid(QrFill f) => QrFill.solid(f.primary);
+    final freeContent = content.type.isPro
+        ? content.copyWith(type: QrContentType.url, clearRawBytes: true)
+        : content;
+    final supportsBasicFooter =
+        freeContent.type == QrContentType.upi || freeContent.type == QrContentType.wifi;
+    final keepOutline = outlineEnabled && supportsBasicFooter;
     return copyWith(
-      content: content.type.isPro
-          ? content.copyWith(type: QrContentType.url, clearRawBytes: true)
-          : content,
+      content: freeContent,
       moduleShape: moduleShape.isPro ? ModuleShape.square : moduleShape,
       eyeFrameShape: eyeFrameShape.isPro ? EyeShape.square : eyeFrameShape,
       eyePupilShape: eyePupilShape.isPro ? EyeShape.square : eyePupilShape,
@@ -947,6 +1173,18 @@ class QrDesignConfig {
       exportSize: exportSize > 1024 ? 1024 : exportSize,
       exportFormat: ExportFormat.png,
       frameStyle: frameStyle.isPro ? QrFrameStyle.card : frameStyle,
+      outlineEnabled: keepOutline,
+      outlineFillMode: BackgroundMode.color,
+      outlineColor: backgroundColor,
+      outlineFill: QrFill.solid(backgroundColor),
+      outlineImageOpacity: 1.0,
+      outlineImageZoom: 1.0,
+      outlineImageOffsetX: 0.0,
+      outlineImageOffsetY: 0.0,
+      outlinePlacement: OutlinePlacement.beneath,
+      pointerPosition: 0.48,
+      outlineAbove: const QrOutlineSlot(text: ''),
+      outlineBeneath: const QrOutlineSlot(text: ''),
     );
   }
 
@@ -998,11 +1236,26 @@ class QrDesignConfig {
     'frameStyle': frameStyle.name,
     'upiStandeeLabel': upiStandeeLabel,
     'wifiLabel': wifiLabel,
+    'outlineEnabled': outlineEnabled,
+    'outlineFillMode': outlineFillMode.name,
+    'outlineColor': outlineColor.toARGB32(),
+    'outlineFill': outlineFill.toJson(),
+    'outlineImageOpacity': outlineImageOpacity,
+    'outlineImageZoom': outlineImageZoom,
+    'outlineImageOffsetX': outlineImageOffsetX,
+    'outlineImageOffsetY': outlineImageOffsetY,
+    'outlinePlacement': outlinePlacement.name,
+    'pointerPosition': pointerPosition,
+    'outlineAbove': outlineAbove.toJson(),
+    'outlineBeneath': outlineBeneath.toJson(),
   };
 
   factory QrDesignConfig.fromJson(Map<String, dynamic> json) {
     T enumOf<T extends Enum>(List<T> values, Object? raw, T fallback) =>
         values.firstWhere((e) => e.name == raw, orElse: () => fallback);
+    final frame = enumOf(QrFrameStyle.values, json['frameStyle'], QrFrameStyle.card);
+    final upiLbl = (json['upiStandeeLabel'] as bool?) ?? false;
+    final wifiLbl = (json['wifiLabel'] as bool?) ?? false;
     return QrDesignConfig(
       content: json['content'] is Map<String, dynamic>
           ? QrContent.fromJson(json['content'] as Map<String, dynamic>)
@@ -1060,9 +1313,33 @@ class QrDesignConfig {
       scanProtection: ((json['scanProtection'] as num?) ?? 0.50).toDouble(),
       exportSize: ((json['exportSize'] as num?) ?? 1024).toInt(),
       exportFormat: enumOf(ExportFormat.values, json['exportFormat'], ExportFormat.png),
-      frameStyle: enumOf(QrFrameStyle.values, json['frameStyle'], QrFrameStyle.card),
-      upiStandeeLabel: (json['upiStandeeLabel'] as bool?) ?? false,
-      wifiLabel: (json['wifiLabel'] as bool?) ?? false,
+      frameStyle: frame,
+      upiStandeeLabel: upiLbl,
+      wifiLabel: wifiLbl,
+      outlineEnabled: (json['outlineEnabled'] as bool?) ??
+          (upiLbl || wifiLbl || frame == QrFrameStyle.polaroid || frame == QrFrameStyle.bubble),
+      outlineFillMode: enumOf(BackgroundMode.values, json['outlineFillMode'], BackgroundMode.color),
+      outlineColor: json['outlineColor'] is num
+          ? ui.Color((json['outlineColor'] as num).toInt())
+          : kWhite,
+      outlineFill: json['outlineFill'] is Map<String, dynamic>
+          ? QrFill.fromJson(json['outlineFill'] as Map<String, dynamic>)
+          : const QrFill(
+              kind: FillKind.linear,
+              colors: [ui.Color(0xFF14365A), ui.Color(0xFF0B6E4F)],
+            ),
+      outlineImageOpacity: ((json['outlineImageOpacity'] as num?) ?? 1.0).toDouble(),
+      outlineImageZoom: ((json['outlineImageZoom'] as num?) ?? 1.0).toDouble(),
+      outlineImageOffsetX: ((json['outlineImageOffsetX'] as num?) ?? 0.0).toDouble(),
+      outlineImageOffsetY: ((json['outlineImageOffsetY'] as num?) ?? 0.0).toDouble(),
+      outlinePlacement: enumOf(OutlinePlacement.values, json['outlinePlacement'], OutlinePlacement.beneath),
+      pointerPosition: ((json['pointerPosition'] as num?) ?? 0.48).toDouble(),
+      outlineAbove: json['outlineAbove'] is Map<String, dynamic>
+          ? QrOutlineSlot.fromJson(json['outlineAbove'] as Map<String, dynamic>)
+          : const QrOutlineSlot(text: 'GENQR STUDIO'),
+      outlineBeneath: json['outlineBeneath'] is Map<String, dynamic>
+          ? QrOutlineSlot.fromJson(json['outlineBeneath'] as Map<String, dynamic>)
+          : const QrOutlineSlot(text: 'SCAN ME'),
     );
   }
 }
@@ -1349,6 +1626,18 @@ class QrStudioController extends ChangeNotifier {
   QrSourceImage? get bgImage => _bgImage;
   bool get hasBgImage => _bgImage != null;
 
+  QrSourceImage? _outlineImage;
+  QrSourceImage? get outlineImage => _outlineImage;
+  bool get hasOutlineImage => _outlineImage != null;
+
+  QrSourceImage? _aboveImage;
+  QrSourceImage? get aboveImage => _aboveImage;
+  bool get hasAboveImage => _aboveImage != null;
+
+  QrSourceImage? _beneathImage;
+  QrSourceImage? get beneathImage => _beneathImage;
+  bool get hasBeneathImage => _beneathImage != null;
+
   QrMatrix? _matrix;
   QrMatrix? get matrix => _matrix;
 
@@ -1385,11 +1674,13 @@ class QrStudioController extends ChangeNotifier {
 
   void updateContent(QrContent Function(QrContent c) change) {
     final nextContent = change(_config.content);
-    _config = _config.copyWith(
+    var next = _config.copyWith(
       content: !isPro && nextContent.type.isPro
           ? nextContent.copyWith(type: QrContentType.url, clearRawBytes: true)
           : nextContent,
     );
+    if (!isPro) next = next.gatedForFreeTier();
+    _config = next;
     _report = null;
     _refreshMatrix();
     notifyListeners();
@@ -1408,15 +1699,28 @@ class QrStudioController extends ChangeNotifier {
         exportFormat: ExportFormat.png,
         frameStyle: next.frameStyle.isPro ? QrFrameStyle.card : next.frameStyle,
       );
+      if (next.frameStyle.isPro || next.outlineFillMode != BackgroundMode.color) {
+        next = next.gatedForFreeTier();
+      }
     }
+    _disposeOutlineAndBgImages();
     _image?.dispose();
     _image = null;
-    _bgImage?.dispose();
-    _bgImage = null;
     _config = next;
     _report = null;
     _refreshMatrix();
     notifyListeners();
+  }
+
+  void _disposeOutlineAndBgImages() {
+    _bgImage?.dispose();
+    _bgImage = null;
+    _outlineImage?.dispose();
+    _outlineImage = null;
+    _aboveImage?.dispose();
+    _aboveImage = null;
+    _beneathImage?.dispose();
+    _beneathImage = null;
   }
 
   void setBusy(bool value) {
@@ -1476,6 +1780,49 @@ class QrStudioController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setOutlineImageBytes(Uint8List bytes) async {
+    final decoded = await QrSourceImage.decode(bytes);
+    _outlineImage?.dispose();
+    _outlineImage = decoded;
+    update((x) => x.copyWith(outlineEnabled: true, outlineFillMode: BackgroundMode.image));
+  }
+
+  void clearOutlineImage() {
+    _outlineImage?.dispose();
+    _outlineImage = null;
+    if (_config.outlineFillMode == BackgroundMode.image) {
+      update((x) => x.copyWith(outlineFillMode: BackgroundMode.color));
+    } else {
+      notifyListeners();
+    }
+  }
+
+  Future<void> setAboveImageBytes(Uint8List bytes) async {
+    final decoded = await QrSourceImage.decode(bytes);
+    _aboveImage?.dispose();
+    _aboveImage = decoded;
+    notifyListeners();
+  }
+
+  void clearAboveImage() {
+    _aboveImage?.dispose();
+    _aboveImage = null;
+    notifyListeners();
+  }
+
+  Future<void> setBeneathImageBytes(Uint8List bytes) async {
+    final decoded = await QrSourceImage.decode(bytes);
+    _beneathImage?.dispose();
+    _beneathImage = decoded;
+    notifyListeners();
+  }
+
+  void clearBeneathImage() {
+    _beneathImage?.dispose();
+    _beneathImage = null;
+    notifyListeners();
+  }
+
   void applyPreset(QrPreset preset) {
     if (!isPro) return;
     update((c) => preset.apply(c, hasImage: hasImage));
@@ -1485,8 +1832,7 @@ class QrStudioController extends ChangeNotifier {
   void resetAll() {
     _image?.dispose();
     _image = null;
-    _bgImage?.dispose();
-    _bgImage = null;
+    _disposeOutlineAndBgImages();
     _config = isPro ? const QrDesignConfig() : const QrDesignConfig().gatedForFreeTier();
     _report = null;
     _refreshMatrix();
@@ -1530,7 +1876,7 @@ class QrStudioController extends ChangeNotifier {
   @override
   void dispose() {
     _image?.dispose();
-    _bgImage?.dispose();
+    _disposeOutlineAndBgImages();
     super.dispose();
   }
 }

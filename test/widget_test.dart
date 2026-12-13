@@ -8,6 +8,7 @@ import 'package:genqr_pro/main.dart';
 import 'package:genqr_pro/models/qr_design_config.dart';
 import 'package:genqr_pro/screens/history_screen.dart';
 import 'package:genqr_pro/services/history_service.dart';
+import 'package:genqr_pro/widgets/sketch_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'engine_test.dart' show syntheticPhoto;
@@ -39,6 +40,9 @@ void main() {
   testWidgets('Pro studio: mobile branding, live shape switching', (tester) async {
     final c = await pumpStudio(tester, pro: true, size: const Size(420, 900));
     expect(find.text('GenQR Pro'), findsOneWidget);
+    expect(find.text('STUDIO'), findsNothing);
+    expect(find.text('Export'), findsNothing);
+    expect(find.byTooltip('Export & Save QR'), findsOneWidget);
     expect(c.matrix, isNotNull);
 
     await tester.tap(find.text('Shape'));
@@ -47,11 +51,22 @@ void main() {
     await tester.pump();
     expect(c.config.moduleShape, ModuleShape.liquid);
 
-    await tester.tap(find.text('Export'));
+    await tester.tap(find.byTooltip('Export & Save QR'));
     await tester.pumpAndSettle();
+    expect(find.text('Export QR'), findsOneWidget);
+    // Outside tap must not dismiss the Export popup.
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('Export QR'), findsOneWidget);
+
     await tester.tap(find.text('SVG'));
     await tester.pump();
     expect(c.config.exportFormat, ExportFormat.svg);
+    expect(find.text('Copy data'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Close export dialog'));
+    await tester.pumpAndSettle();
+    expect(find.text('Export QR'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -100,13 +115,30 @@ void main() {
         findsNothing,
         reason: 'Left panel should not be scrollable at $size',
       );
-      for (final tab in ['Content', 'Shape', 'Color', 'Image', 'Export']) {
+      // Verify Export button sits cleanly between Reset and More options in header.
+      final resetBox = tester.getRect(find.byTooltip('Reset everything'));
+      final exportBox = tester.getRect(find.byTooltip('Export & Save QR'));
+      final moreBox = tester.getRect(find.byTooltip('More options'));
+      expect(exportBox.left, greaterThan(resetBox.right - 1));
+      expect(moreBox.left, greaterThan(exportBox.right - 1));
+
+      for (final tab in ['Content', 'Shape', 'Color', 'Image', 'Frame']) {
         await tester.tap(find.text(tab).last);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: '$size $tab');
       }
-      // Verify Export tab still shows download/save button and Pro dialog uses Apple icon.
+      // Frame tab no longer shows Format, Resolution, Save, or Copy data buttons.
+      expect(find.text('Save & share PNG'), findsNothing);
+      expect(find.text('Copy data'), findsNothing);
+
+      // Header Export button opens the popup with Save & share + Copy data.
+      await tester.tap(find.byTooltip('Export & Save QR'));
+      await tester.pumpAndSettle();
       expect(find.text('Save & share PNG'), findsOneWidget);
+      expect(find.text('Copy data'), findsOneWidget);
+      await tester.tap(find.byTooltip('Close export dialog'));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.text('Get GenQR Pro'));
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.apple), findsOneWidget);
@@ -199,20 +231,37 @@ void main() {
     await tester.pump();
     expect(c.matrix!.data, 'upi://pay?pa=cafe%40upi&pn=Acme+Cafe&cu=INR');
 
-    await tester.tap(find.text('Export').last);
+    await tester.tap(find.text('Frame'));
     await tester.pumpAndSettle();
+    expect(find.text('Save & share PNG'), findsNothing);
+    expect(find.text('Copy data'), findsNothing);
     for (final frame in QrFrameStyle.values.where((f) => !f.isPro)) {
       await tester.tap(find.text(frame.label));
       await tester.pump();
       expect(c.config.frameStyle, frame);
     }
+    // UPI standee toggle sits under the Outline switch on Free Web.
+    await tester.tap(find.text('Outline'));
+    await tester.pumpAndSettle();
+    expect(c.config.outlineEnabled, isTrue);
+    expect(c.config.upiStandeeLabel, isTrue);
+    await tester.tap(find.text('Payment Card / Standee Label'));
+    await tester.pumpAndSettle();
+    expect(c.config.upiStandeeLabel, isFalse);
     await tester.tap(find.text('Payment Card / Standee Label'));
     await tester.pumpAndSettle();
     expect(c.config.upiStandeeLabel, isTrue);
+
+    // Export popup omits UPI standee toggle cleanly.
+    await tester.tap(find.byTooltip('Export & Save QR'));
+    await tester.pumpAndSettle();
+    expect(find.text('Save & share PNG'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close export dialog'));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Wi-Fi export offers Show Wi-Fi Name (SSID) toggle', (tester) async {
+  testWidgets('Wi-Fi Frame tab offers Show Wi-Fi Name (SSID) under Outline and locks customisations on Free tier', (tester) async {
     final c = await pumpStudio(tester, pro: false, size: const Size(1280, 900));
     await tester.tap(find.text('Wi-Fi'));
     await tester.pumpAndSettle();
@@ -220,30 +269,156 @@ void main() {
     await tester.pump();
     expect(c.matrix!.data, contains('S:StudioGuest5G'));
 
-    await tester.tap(find.text('Export').last);
+    await tester.tap(find.text('Frame'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Outline'));
+    await tester.pumpAndSettle();
+    expect(c.config.outlineEnabled, isTrue);
+    expect(c.config.wifiLabel, isTrue);
+    // Free user can toggle SSID label off/on cleanly.
+    await tester.tap(find.text('Show Wi-Fi Name (SSID)'));
+    await tester.pumpAndSettle();
+    expect(c.config.wifiLabel, isFalse);
     await tester.tap(find.text('Show Wi-Fi Name (SSID)'));
     await tester.pumpAndSettle();
     expect(c.config.wifiLabel, isTrue);
+
+    // Custom Outline controls (e.g. Banner placement 'Both') remain locked behind Pro dialog.
+    final tabScroll = find.byType(Scrollable).last;
+    await tester.scrollUntilVisible(find.text('Both'), 200, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Both'));
+    await tester.pumpAndSettle();
+    expect(find.text('Custom Outline studio'), findsWidgets);
+    await tester.tap(find.text('Got it'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Export & Save QR'));
+    await tester.pumpAndSettle();
+    expect(find.text('Save & share PNG'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close export dialog'));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Image tab offers Background Color, Gradient, and Image modes', (tester) async {
+  testWidgets('Pro Frame tab auto-enables Outline for Bubble & Polaroid and supports Both independent slots', (tester) async {
     final c = await pumpStudio(tester, pro: true, size: const Size(1280, 900));
-    await tester.tap(find.text('Image'));
+    await tester.tap(find.text('Frame'));
+    await tester.pumpAndSettle();
+    expect(c.config.outlineEnabled, isFalse);
+
+    await tester.tap(find.text('Bubble'));
+    await tester.pumpAndSettle();
+    expect(c.config.frameStyle, QrFrameStyle.bubble);
+    expect(c.config.outlineEnabled, isTrue);
+    expect(find.text('Pointer position'), findsOneWidget);
+
+    final tabScroll = find.byType(Scrollable).last;
+    await tester.scrollUntilVisible(find.text('Both'), 250, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Both'));
+    await tester.pumpAndSettle();
+    expect(c.config.outlinePlacement, OutlinePlacement.both);
+    expect(find.text('ABOVE QR BANNER'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('BENEATH QR BANNER'), 250, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    expect(find.text('BENEATH QR BANNER'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Pro Wi-Fi & UPI Outline slots route label across Above, Beneath, and Both with styling options', (
+    tester,
+  ) async {
+    final c = await pumpStudio(tester, pro: true, size: const Size(1280, 900));
+    await tester.tap(find.text('Wi-Fi'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'CafeNet');
+    await tester.pump();
+
+    await tester.tap(find.text('Frame'));
     await tester.pumpAndSettle();
 
-    expect(find.text('BACKGROUND'), findsOneWidget);
-    expect(find.text('Color'), findsWidgets);
-    expect(find.text('Gradient'), findsOneWidget);
-    expect(find.text('Image'), findsWidgets);
+    final tabScroll = find.byType(Scrollable).last;
+    await tester.tap(find.text('Outline'));
+    await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Gradient'));
+    // Turn on Show Wi-Fi Name (SSID).
+    await tester.tap(find.text('Show Wi-Fi Name (SSID)'));
+    await tester.pumpAndSettle();
+    expect(c.config.wifiLabel, isTrue);
+
+    // Default (Beneath): Beneath QR Banner hides Banner text field, keeps styling controls.
+    final beneathEditor = find.byKey(const ValueKey('outline_beneath'));
+    await tester.scrollUntilVisible(beneathEditor, 200, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: beneathEditor, matching: find.text('Banner text')), findsNothing);
+    expect(find.descendant(of: beneathEditor, matching: find.text('Alignment & style')), findsOneWidget);
+    expect(find.descendant(of: beneathEditor, matching: find.text('Text colour / gradient')), findsOneWidget);
+
+    // Switch placement to Above: Above QR Banner hides Banner text field and keeps styling controls.
+    final aboveChip = find.text('Above');
+    await tester.scrollUntilVisible(aboveChip, -200, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    await tester.tap(aboveChip);
+    await tester.pumpAndSettle();
+    expect(c.config.outlinePlacement, OutlinePlacement.above);
+    final aboveEditor = find.byKey(const ValueKey('outline_above'));
+    await tester.scrollUntilVisible(aboveEditor, 200, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: aboveEditor, matching: find.text('Banner text')), findsNothing);
+    expect(find.descendant(of: aboveEditor, matching: find.text('Alignment & style')), findsOneWidget);
+    expect(find.byKey(const ValueKey('outline_beneath')), findsNothing);
+
+    // Switch placement to Both: Above regains Banner text field, Beneath keeps SSID without Banner text field.
+    final bothChip = find.text('Both');
+    await tester.scrollUntilVisible(bothChip, -200, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    await tester.tap(bothChip);
+    await tester.pumpAndSettle();
+    expect(c.config.outlinePlacement, OutlinePlacement.both);
+    await tester.scrollUntilVisible(aboveEditor, 200, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: aboveEditor, matching: find.text('Banner text')), findsOneWidget);
+    await tester.scrollUntilVisible(beneathEditor, 250, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: beneathEditor, matching: find.text('Banner text')), findsNothing);
+    expect(find.descendant(of: beneathEditor, matching: find.text('Alignment & style')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Color tab owns Background Solid, Gradient, and Image modes (removed from Image tab)', (tester) async {
+    final c = await pumpStudio(tester, pro: true, size: const Size(1280, 900));
+
+    // Image tab no longer duplicates Background controls.
+    await tester.tap(find.text('Image'));
+    await tester.pumpAndSettle();
+    expect(find.text('BACKGROUND'), findsNothing);
+
+    await tester.tap(find.text('Color'));
+    await tester.pumpAndSettle();
+
+    final tabScroll = find.byType(Scrollable).last;
+    final bgTitle = find.text('BACKGROUND');
+    await tester.scrollUntilVisible(bgTitle, 250, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    expect(bgTitle, findsOneWidget);
+    final bgCard = find.ancestor(of: bgTitle, matching: find.byType(SketchCard));
+    final bgGrad = find.descendant(of: bgCard, matching: find.text('Gradient'));
+    await tester.scrollUntilVisible(bgGrad, 120, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: bgCard, matching: find.text('Solid')), findsOneWidget);
+    expect(bgGrad, findsOneWidget);
+    expect(find.descendant(of: bgCard, matching: find.text('Image')), findsOneWidget);
+
+    await tester.tap(bgGrad);
     await tester.pumpAndSettle();
     expect(c.config.backgroundMode, BackgroundMode.gradient);
     expect(c.config.effectiveBackgroundFill.isGradient, isTrue);
 
-    await tester.tap(find.text('Image').last);
+    final bgImgChip = find.descendant(of: bgCard, matching: find.text('Image'));
+    await tester.scrollUntilVisible(bgImgChip, 120, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    await tester.tap(bgImgChip);
     await tester.pumpAndSettle();
     expect(c.config.backgroundMode, BackgroundMode.image);
     expect(find.text('Choose background'), findsOneWidget);
@@ -252,8 +427,11 @@ void main() {
     await tester.runAsync(() => c.setBgImageBytes(bytes!));
     await tester.pumpAndSettle();
     expect(c.hasBgImage, isTrue);
+    final baseColor = find.text('Base color');
+    await tester.scrollUntilVisible(baseColor, 200, scrollable: tabScroll);
+    await tester.pumpAndSettle();
     expect(find.text('Opacity'), findsOneWidget);
-    expect(find.text('Base color'), findsOneWidget);
+    expect(baseColor, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -304,7 +482,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Locked premium frame triggers Pro dialog.
-    await tester.tap(find.text('Export').last);
+    await tester.tap(find.text('Frame'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Chamfer'));
     await tester.pumpAndSettle();
@@ -420,8 +598,20 @@ void main() {
     final nameField = tester.widget<TextField>(find.byType(TextField).last);
     expect(nameField.controller!.text, startsWith('GenQR-'));
 
-    await tester.tap(find.text('Cancel'));
+    // Edit the filename while focused and commit Save across transition frames
+    // to ensure the closing dialog never disposes its TextEditingController early.
+    await tester.enterText(find.byType(TextField).last, 'Verified-Save');
+    await tester.pump();
+    await tester.tap(find.text('Save png'));
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    for (var i = 0; i < 40 && c.busy; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Free tier locks Smart Check, History, Bulk QR; About opens GitHub link; Reset resets all', (tester) async {
@@ -477,10 +667,15 @@ void main() {
     await tester.runAsync(() => c.setBgImageBytes(bytes!));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Image'));
+    await tester.tap(find.text('Color'));
     await tester.pumpAndSettle();
     final marginToggle = find.text('Code margin');
-    await tester.ensureVisible(marginToggle);
+    await tester.scrollUntilVisible(
+      marginToggle,
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(marginToggle);
     await tester.pumpAndSettle();
     expect(c.config.bgImageMargin, greaterThan(0));

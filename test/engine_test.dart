@@ -361,6 +361,7 @@ void main() {
           upiPayeeName: 'Acme Coffee',
           upiAmount: '500',
         ),
+        outlineEnabled: true,
         upiStandeeLabel: true,
       );
       final encoded = cfg.content.encode();
@@ -409,6 +410,7 @@ void main() {
           wifiSsid: 'Studio Guest',
           wifiPassword: 'secret',
         ),
+        outlineEnabled: true,
         wifiLabel: true,
       );
       final encoded = cfg.content.encode();
@@ -423,6 +425,78 @@ void main() {
       final svg = await QrExporter.buildSvg(config: cfg, matrix: m, size: 600);
       expect(svg, contains('Studio Guest'));
       expect(svg, contains('SCAN TO JOIN WI-FI'));
+    });
+
+    test('Wi-Fi & UPI labels follow Above / Beneath / Both placement rules and apply slot styling in PNG & SVG', () async {
+      // 1. Above placement moves Wi-Fi SSID label to Top slot with full text styling.
+      const wifiAbove = QrDesignConfig(
+        content: QrContent(
+          type: QrContentType.wifi,
+          wifiSsid: 'RoofLounge',
+          wifiPassword: 'guest-password',
+        ),
+        outlineEnabled: true,
+        wifiLabel: true,
+        outlinePlacement: OutlinePlacement.above,
+        outlineAbove: QrOutlineSlot(
+          align: OutlineAlign.left,
+          bold: true,
+          italic: true,
+          sketchStyle: true,
+          textFill: QrFill(
+            kind: FillKind.linear,
+            colors: [ui.Color(0xFF14365A), ui.Color(0xFF8B1E3F)],
+          ),
+          textScale: 1.15,
+          textOffsetX: 0.15,
+          textOffsetY: -0.1,
+        ),
+      );
+      expect(QrArtRenderer.slotHasBasicLabel(wifiAbove, isTop: true), isTrue);
+      expect(QrArtRenderer.slotHasBasicLabel(wifiAbove, isTop: false), isFalse);
+      expect(QrArtRenderer.extraTopFraction(wifiAbove), greaterThan(0));
+      expect(QrArtRenderer.extraBottomFraction(wifiAbove), 0.0);
+
+      final mWifi = QrMatrixService.encode(wifiAbove.content.encode(), QrEcc.medium);
+      final wifiPng = await QrExporter.renderPng(config: wifiAbove, matrix: mWifi, size: 600);
+      expect(await decodeQrPng(wifiPng), wifiAbove.content.encode());
+      final wifiSvg = await QrExporter.buildSvg(config: wifiAbove, matrix: mWifi, size: 600);
+      expect(wifiSvg, contains('RoofLounge'));
+      expect(wifiSvg, contains('font-style="italic"'));
+      expect(wifiSvg, contains('text-anchor="start"'));
+      expect(wifiSvg, contains('<linearGradient'));
+
+      // 2. Both placement keeps UPI Standee in Beneath slot while Above stays independent custom banner.
+      const upiBoth = QrDesignConfig(
+        content: QrContent(
+          type: QrContentType.upi,
+          upiId: 'cafe@upi',
+          upiPayeeName: 'Cafe Sol',
+          upiAmount: '150',
+        ),
+        outlineEnabled: true,
+        upiStandeeLabel: true,
+        outlinePlacement: OutlinePlacement.both,
+        outlineAbove: QrOutlineSlot(text: 'ORDER HERE'),
+        outlineBeneath: QrOutlineSlot(
+          align: OutlineAlign.right,
+          sketchStyle: true,
+          textFill: QrFill.solid(ui.Color(0xFF0E4D64)),
+        ),
+      );
+      expect(QrArtRenderer.slotHasBasicLabel(upiBoth, isTop: true), isFalse);
+      expect(QrArtRenderer.slotHasBasicLabel(upiBoth, isTop: false), isTrue);
+      expect(QrArtRenderer.extraTopFraction(upiBoth), QrArtRenderer.outlineBandExtraFraction);
+      expect(QrArtRenderer.extraBottomFraction(upiBoth), QrArtRenderer.standeeExtraFraction);
+
+      final mUpi = QrMatrixService.encode(upiBoth.content.encode(), QrEcc.high);
+      final upiPng = await QrExporter.renderPng(config: upiBoth, matrix: mUpi, size: 600);
+      expect(await decodeQrPng(upiPng), upiBoth.content.encode());
+      final upiSvg = await QrExporter.buildSvg(config: upiBoth, matrix: mUpi, size: 600);
+      expect(upiSvg, contains('ORDER HERE'));
+      expect(upiSvg, contains('Cafe Sol'));
+      expect(upiSvg, contains('text-anchor="end"'));
+      expect(upiSvg, contains('#0E4D64'));
     });
 
     test('Background gradient and background image export cleanly and scan', () async {
@@ -470,9 +544,13 @@ void main() {
       QrFrameStyle.polaroid,
       QrFrameStyle.scallop,
       QrFrameStyle.plaque,
+      QrFrameStyle.bubble,
     ]) {
       test('Frame style ${frame.name} exports cleanly in PNG and SVG and decodes', () async {
-        final cfg = QrDesignConfig(frameStyle: frame);
+        final cfg = QrDesignConfig(
+          frameStyle: frame,
+          outlineEnabled: frame == QrFrameStyle.polaroid || frame == QrFrameStyle.bubble,
+        );
         final m = QrMatrixService.encode(data, QrEcc.medium);
         final png = await QrExporter.renderPng(config: cfg, matrix: m, size: 512);
         expect(await decodeQrPng(png), data);
@@ -482,19 +560,133 @@ void main() {
       });
     }
 
-    test('gatedForFreeTier strips Others, rawBytes, and Pro frames', () {
+    test('Bubble pointer + Both Outline placements + gradient/image fills + custom banner images export & scan', () async {
+      final outlineTex = await QrSourceImage.decode(await syntheticPhoto(size: 160));
+      final topLogo = await QrSourceImage.decode(await syntheticPhoto(size: 120));
+      final botLogo = await QrSourceImage.decode(await syntheticPhoto(size: 120));
+
+      final cfg = QrDesignConfig(
+        frameStyle: QrFrameStyle.bubble,
+        outlineEnabled: true,
+        outlineFillMode: BackgroundMode.image,
+        outlinePlacement: OutlinePlacement.both,
+        pointerPosition: -0.5,
+        outlineAbove: const QrOutlineSlot(
+          text: 'GENQR TOP',
+          align: OutlineAlign.right,
+          bold: true,
+          italic: true,
+          sketchStyle: true,
+          textFill: QrFill(
+            kind: FillKind.linear,
+            colors: [ui.Color(0xFFFFE66D), ui.Color(0xFF4ECDC4)],
+          ),
+          textOffsetX: -0.1,
+          imageScale: 0.9,
+          imageOffsetX: -0.65,
+        ),
+        outlineBeneath: const QrOutlineSlot(
+          text: 'SCAN ME',
+          align: OutlineAlign.center,
+          bold: true,
+          textFill: QrFill.solid(kWhite),
+          textOffsetY: 0.1,
+        ),
+      );
+      final m = QrMatrixService.encode(data, QrEcc.medium);
+      final png = await QrExporter.renderPng(
+        config: cfg,
+        matrix: m,
+        outlineImage: outlineTex,
+        aboveImage: topLogo,
+        beneathImage: botLogo,
+        size: 640,
+      );
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      expect(frame.image.height, greaterThan(frame.image.width));
+      expect(await decodeQrPng(png), data);
+
+      final svg = await QrExporter.buildSvg(
+        config: cfg,
+        matrix: m,
+        outlineImage: outlineTex,
+        aboveImage: topLogo,
+        beneathImage: botLogo,
+        size: 640,
+      );
+      expect(svg, contains('GENQR TOP'));
+      expect(svg, contains('SCAN ME'));
+      expect(svg, contains('data:image/png;base64,'));
+      expect(svg, isNot(contains('NaN')));
+      outlineTex.dispose();
+      topLogo.dispose();
+      botLogo.dispose();
+    });
+
+    test('gatedForFreeTier strips Others, rawBytes, Pro frames, and custom Outline studio while keeping basic UPI/Wi-Fi label', () {
       final proOnly = QrDesignConfig(
         content: QrContent(
           type: QrContentType.others,
           rawBytes: Uint8List.fromList([0x01, 0x02, 0xFF]),
         ),
-        frameStyle: QrFrameStyle.polaroid,
+        frameStyle: QrFrameStyle.bubble,
+        outlineEnabled: true,
+        outlineFillMode: BackgroundMode.gradient,
+        outlinePlacement: OutlinePlacement.both,
+        outlineAbove: const QrOutlineSlot(text: 'CUSTOM TOP', sketchStyle: true),
       );
       final gated = proOnly.gatedForFreeTier();
       expect(gated.content.type, QrContentType.url);
       expect(gated.content.rawBytes, isNull);
       expect(gated.frameStyle, QrFrameStyle.card);
+      expect(gated.outlineEnabled, isFalse);
+
+      // Basic Wi-Fi label survives free-tier gating cleanly without custom fill/placement.
+      const basicWifi = QrDesignConfig(
+        content: QrContent(type: QrContentType.wifi, wifiSsid: 'Cafe'),
+        wifiLabel: true,
+        outlineEnabled: true,
+        outlineFillMode: BackgroundMode.gradient,
+        outlinePlacement: OutlinePlacement.above,
+      );
+      final gatedWifi = basicWifi.gatedForFreeTier();
+      expect(gatedWifi.outlineEnabled, isTrue);
+      expect(gatedWifi.wifiLabel, isTrue);
+      expect(gatedWifi.outlineFillMode, BackgroundMode.color);
+      expect(gatedWifi.outlinePlacement, OutlinePlacement.beneath);
     });
+
+    for (final frame in [QrFrameStyle.sketch, QrFrameStyle.polaroid]) {
+      test('Frame ${frame.name} keeps transparent interior when transparentBackground is enabled', () async {
+        final cfg = QrDesignConfig(
+          frameStyle: frame,
+          transparentBackground: true,
+        );
+        final m = QrMatrixService.encode(data, QrEcc.medium);
+        final png = await QrExporter.renderPng(config: cfg, matrix: m, size: 512);
+        expect(await decodeQrPng(png), data);
+
+        final codec = await ui.instantiateImageCodec(png);
+        final img = (await codec.getNextFrame()).image;
+        final rgba = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!
+            .buffer
+            .asUint8List();
+        // Inside the quiet zone (x=32, y=32) must remain completely transparent (alpha == 0).
+        final qzIdx = (32 * img.width + 32) * 4;
+        expect(rgba[qzIdx + 3], 0);
+        // Outside right edge in the hard drop shadow strip (x=506, y=200) must be opaque ink.
+        final shIdx = (200 * img.width + 506) * 4;
+        expect(rgba[shIdx + 3], 255);
+        expect(rgba[shIdx], (kInk.r * 255).round());
+        img.dispose();
+        codec.dispose();
+
+        final svg = await QrExporter.buildSvg(config: cfg, matrix: m, size: 512);
+        expect(svg, contains('<mask id="shadowCut">'));
+        expect(svg, contains('mask="url(#shadowCut)"'));
+      });
+    }
   });
 
   group('Scannability of every style (decoded with ZXing)', () {

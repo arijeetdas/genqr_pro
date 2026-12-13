@@ -27,6 +27,9 @@ abstract final class QrExporter {
     required QrMatrix matrix,
     QrSourceImage? image,
     QrSourceImage? bgImage,
+    QrSourceImage? outlineImage,
+    QrSourceImage? aboveImage,
+    QrSourceImage? beneathImage,
     required int size,
   }) async {
     final renderer = QrArtRenderer(
@@ -34,6 +37,9 @@ abstract final class QrExporter {
       matrix: matrix,
       image: image,
       bgImage: bgImage,
+      outlineImage: outlineImage,
+      aboveImage: aboveImage,
+      beneathImage: beneathImage,
     );
     final height = renderer.exportHeight(size);
     final recorder = ui.PictureRecorder();
@@ -57,6 +63,9 @@ abstract final class QrExporter {
     required QrMatrix matrix,
     QrSourceImage? image,
     QrSourceImage? bgImage,
+    QrSourceImage? outlineImage,
+    QrSourceImage? aboveImage,
+    QrSourceImage? beneathImage,
     required int size,
   }) async {
     final renderer = QrArtRenderer(
@@ -64,6 +73,9 @@ abstract final class QrExporter {
       matrix: matrix,
       image: image,
       bgImage: bgImage,
+      outlineImage: outlineImage,
+      aboveImage: aboveImage,
+      beneathImage: beneathImage,
     );
     final s = size.toDouble();
     final totalH = renderer.exportHeight(size);
@@ -103,7 +115,6 @@ abstract final class QrExporter {
     final cw = renderer.cardWidth(s);
     final ch = renderer.cardHeight(s);
     final isSketch = config.frameStyle == QrFrameStyle.sketch;
-    final isPolaroid = config.frameStyle == QrFrameStyle.polaroid;
     final clipped = config.frameStyle != QrFrameStyle.card;
     final clipId = '${config.frameStyle.name}Clip';
     if (clipped) {
@@ -112,9 +123,57 @@ abstract final class QrExporter {
       defs.write('<clipPath id="$clipId"><path d="$frame"/></clipPath>');
     }
 
+    final cardRect = ui.Rect.fromLTWH(0, 0, cw, ch);
+    final innerAperture = SvgPathSink();
+    if (config.outlineEnabled) {
+      renderer.buildInnerAperturePath(innerAperture, cw, ch);
+      defs.write('<clipPath id="qrInnerClip"><path d="$innerAperture"/></clipPath>');
+      if (config.transparentBackground) {
+        defs.write(
+          '<mask id="outlineTransparentCut">'
+          '<rect x="0" y="0" width="$size" height="$totalH" fill="#FFFFFF"/>'
+          '<path d="$innerAperture" fill="#000000"/>'
+          '</mask>',
+        );
+      }
+
+      if (config.transparentBackground) body.write('<g mask="url(#outlineTransparentCut)">');
+      body.write('<rect width="${n(cw)}" height="${n(ch)}" ${fillAttr(config.effectiveOutlineFill, cardRect)}/>');
+      if (renderer.showOutlineImage) {
+        final oImg = outlineImage!;
+        final src = oImg.cropRect(
+          zoom: config.outlineImageZoom,
+          offsetX: config.outlineImageOffsetX,
+          offsetY: config.outlineImageOffsetY,
+        );
+        final scaleX = cw / src.width;
+        final scaleY = ch / src.height;
+        final ix = -src.left * scaleX;
+        final iy = -src.top * scaleY;
+        final iw = oImg.width * scaleX;
+        final ih = oImg.height * scaleY;
+        final oPng = base64Encode(await oImg.pngBytes());
+        body.write(
+          '<image x="${n(ix)}" y="${n(iy)}" width="${n(iw)}" height="${n(ih)}" '
+          'preserveAspectRatio="none" opacity="${n(config.outlineImageOpacity)}" '
+          'href="data:image/png;base64,$oPng"/>',
+        );
+      }
+      if (config.transparentBackground) body.write('</g>');
+
+      body.write('<g clip-path="url(#qrInnerClip)">');
+    }
+
+    final innerRect = config.outlineEnabled ? renderer.qrApertureRect(cw, ch) : cardRect;
     if (!config.transparentBackground) {
-      final cardRect = ui.Rect.fromLTWH(0, 0, cw, ch);
-      body.write('<rect width="${n(cw)}" height="${n(ch)}" ${fillAttr(config.effectiveBackgroundFill, cardRect)}/>');
+      final fillRect = config.outlineEnabled
+          ? renderer.qrApertureRect(cw, ch).inflate(cw * 0.05)
+          : cardRect;
+      body.write(
+        '<rect x="${n(fillRect.left)}" y="${n(fillRect.top)}" '
+        'width="${n(fillRect.width)}" height="${n(fillRect.height)}" '
+        '${fillAttr(config.effectiveBackgroundFill, innerRect)}/>',
+      );
       if (renderer.showBgImage) {
         final bg = bgImage!;
         final src = bg.cropRect(
@@ -122,10 +181,10 @@ abstract final class QrExporter {
           offsetX: config.bgImageOffsetX,
           offsetY: config.bgImageOffsetY,
         );
-        final scaleX = cw / src.width;
-        final scaleY = ch / src.height;
-        final ix = -src.left * scaleX;
-        final iy = -src.top * scaleY;
+        final scaleX = innerRect.width / src.width;
+        final scaleY = innerRect.height / src.height;
+        final ix = innerRect.left - src.left * scaleX;
+        final iy = innerRect.top - src.top * scaleY;
         final iw = bg.width * scaleX;
         final ih = bg.height * scaleY;
         final bgPng = base64Encode(await bg.pngBytes());
@@ -134,7 +193,7 @@ abstract final class QrExporter {
           'preserveAspectRatio="none" opacity="${n(config.bgImageOpacity)}" '
           'href="data:image/png;base64,$bgPng"/>',
         );
-        final margin = renderer.bgMarginRect(l, cardRect);
+        final margin = renderer.bgMarginRect(l, innerRect);
         if (margin != null) {
           body.write(
             '<rect x="${n(margin.left)}" y="${n(margin.top)}" width="${n(margin.width)}" '
@@ -230,61 +289,218 @@ abstract final class QrExporter {
       }
     }
 
-    final card = renderer.footerCard;
-    if (card != null) {
-      final h = ch - cw;
-      final isLightBg = config.transparentBackground ||
-          relativeLuminance(config.backgroundColor.toARGB32()) > 0.35;
-      final fgHex = isLightBg ? '#1E1E1E' : '#FFFFFF';
-      final padX = cw * 0.08;
-      final cx = n(cw / 2);
-      body.write(
-        '<line x1="${n(padX)}" y1="${n(cw - cw * 0.01)}" x2="${n(cw - padX)}" y2="${n(cw - cw * 0.01)}" '
-        'stroke="$fgHex" stroke-opacity="0.18" stroke-width="${n(cw * 0.003)}"/>',
-      );
-      var y = cw + h * 0.24;
-      body.write(
-        '<text x="$cx" y="${n(y)}" text-anchor="middle" font-family="sans-serif" '
-        'font-size="${n(cw * 0.048)}" font-weight="800" fill="$fgHex">${_xmlEscape(card.title)}</text>',
-      );
-      if (card.subtitle != null) {
-        y += h * 0.24;
+    if (config.outlineEnabled) {
+      body.write('</g>');
+      Future<void> writeSlot({
+        required String idPrefix,
+        required ui.Rect rect,
+        required QrOutlineSlot slot,
+        required QrSourceImage? slotImg,
+        required bool isStandee,
+      }) async {
+        final imgDst = renderer.slotImageRect(slot, rect, slotImg);
+        if (slotImg != null && imgDst != null) {
+          final imgClipId = '${idPrefix}ImgClip';
+          final r = imgDst.height * 0.16;
+          defs.write(
+            '<clipPath id="$imgClipId"><rect x="${n(imgDst.left)}" y="${n(imgDst.top)}" '
+            'width="${n(imgDst.width)}" height="${n(imgDst.height)}" rx="${n(r)}"/></clipPath>',
+          );
+          final png = base64Encode(await slotImg.pngBytes());
+          body.write(
+            '<g clip-path="url(#$imgClipId)"><image x="${n(imgDst.left)}" y="${n(imgDst.top)}" '
+            'width="${n(imgDst.width)}" height="${n(imgDst.height)}" preserveAspectRatio="xMidYMid slice" '
+            'href="data:image/png;base64,$png"/></g>',
+          );
+        }
+
+        final card = isStandee ? renderer.footerCard : null;
+        if (card != null) {
+          final h = rect.height;
+          final scale = slot.textScale.clamp(0.6, 1.6);
+          final padX = cw * 0.06;
+          final anchor = switch (slot.align) {
+            OutlineAlign.left => 'start',
+            OutlineAlign.center => 'middle',
+            OutlineAlign.right => 'end',
+          };
+          final baseX = switch (slot.align) {
+            OutlineAlign.left => rect.left + padX,
+            OutlineAlign.center => rect.center.dx,
+            OutlineAlign.right => rect.right - padX,
+          };
+          final dx = slot.textOffsetX * (rect.width * 0.24);
+          final dy = slot.textOffsetY * (rect.height * 0.20);
+          final ax = baseX + dx;
+
+          final titleSize = (cw * 0.048 * scale).clamp(cw * 0.022, h * 0.36);
+          final subSize = (cw * 0.033 * scale).clamp(cw * 0.016, h * 0.24);
+          final capSize = (cw * 0.025 * scale).clamp(cw * 0.014, h * 0.20);
+          final badgeSize = (cw * 0.036 * scale).clamp(cw * 0.018, h * 0.28);
+
+          final hasBadge = card.badge != null;
+          final hasSub = card.subtitle != null;
+          final contentH =
+              titleSize + (hasSub ? h * 0.06 + subSize : 0.0) + h * 0.09 + (hasBadge ? badgeSize + h * 0.10 : capSize);
+          final startY = rect.center.dy - contentH / 2 + dy;
+          final maxTextW = math.min(
+            rect.width - padX * 2,
+            math.max(
+              card.title.length * titleSize * 0.58,
+              math.max(
+                (card.subtitle?.length ?? 0) * subSize * 0.58,
+                (hasBadge ? card.badge!.length * badgeSize * 0.62 + cw * 0.076 : card.caption.length * capSize * 0.58),
+              ),
+            ),
+          );
+          final leftBoxX = switch (slot.align) {
+            OutlineAlign.left => ax,
+            OutlineAlign.center => ax - maxTextW / 2,
+            OutlineAlign.right => ax - maxTextW,
+          };
+          final blockBounds = ui.Rect.fromLTWH(leftBoxX, startY, maxTextW, contentH);
+
+          if (slot.sketchStyle) {
+            final box = blockBounds.inflate(cw * 0.022);
+            final rx = cw * 0.018;
+            final lightText = relativeLuminance(slot.textFill.primary.toARGB32()) > 0.65;
+            final fillHex = lightText ? '#1E1E1E' : '#FAF7F0';
+            final strokeHex = lightText ? '#FFE66D' : '#1E1E1E';
+            final shOff = math.max(1.5, cw * 0.008);
+            body.write(
+              '<rect x="${n(box.left + shOff)}" y="${n(box.top + shOff)}" width="${n(box.width)}" '
+              'height="${n(box.height)}" rx="${n(rx)}" fill="$strokeHex"/>',
+            );
+            body.write(
+              '<rect x="${n(box.left)}" y="${n(box.top)}" width="${n(box.width)}" '
+              'height="${n(box.height)}" rx="${n(rx)}" fill="$fillHex" stroke="$strokeHex" '
+              'stroke-width="${n(math.max(1.2, cw * 0.004))}"/>',
+            );
+          }
+
+          final textAttr = fillAttr(slot.textFill, blockBounds);
+          final mutedAttr = slot.textFill.isGradient ? textAttr : '$textAttr fill-opacity="0.78"';
+          final styleAttr = slot.italic ? ' font-style="italic"' : '';
+          final titleWeight = slot.bold ? '800' : '600';
+          final subWeight = slot.bold ? '600' : '400';
+          final capWeight = slot.bold ? '700' : '500';
+
+          var cy = startY + titleSize * 0.85;
+          body.write(
+            '<text x="${n(ax)}" y="${n(cy)}" text-anchor="$anchor" font-family="sans-serif" '
+            'font-size="${n(titleSize)}" font-weight="$titleWeight"$styleAttr $textAttr>${_xmlEscape(card.title)}</text>',
+          );
+          if (hasSub) {
+            cy += h * 0.06 + subSize;
+            body.write(
+              '<text x="${n(ax)}" y="${n(cy)}" text-anchor="$anchor" font-family="monospace" '
+              'font-size="${n(subSize)}" font-weight="$subWeight"$styleAttr $mutedAttr>'
+              '${_xmlEscape(card.subtitle!)}</text>',
+            );
+          }
+          if (hasBadge) {
+            final pillW = math.min(rect.width - padX * 2, cw * 0.34 * scale);
+            final pillH = badgeSize + h * 0.10;
+            final pillY = startY + contentH - pillH;
+            final pillX = switch (slot.align) {
+              OutlineAlign.left => ax,
+              OutlineAlign.center => ax - pillW / 2,
+              OutlineAlign.right => ax - pillW,
+            };
+            body.write(
+              '<rect x="${n(pillX)}" y="${n(pillY)}" width="${n(pillW)}" height="${n(pillH)}" '
+              'rx="${n(cw * 0.015)}" fill="#FFE66D" stroke="#1E1E1E" stroke-width="${n(cw * 0.004)}"/>',
+            );
+            body.write(
+              '<text x="${n(pillX + pillW / 2)}" y="${n(pillY + pillH * 0.68)}" text-anchor="middle" '
+              'font-family="monospace" font-size="${n(badgeSize)}" font-weight="$titleWeight"$styleAttr fill="#1E1E1E">'
+              '${_xmlEscape(card.badge!)}</text>',
+            );
+          } else {
+            cy = startY + contentH - capSize * 0.15;
+            body.write(
+              '<text x="${n(ax)}" y="${n(cy)}" text-anchor="$anchor" font-family="monospace" '
+              'font-size="${n(capSize)}" font-weight="$capWeight"$styleAttr $mutedAttr>'
+              '${_xmlEscape(card.caption)}</text>',
+            );
+          }
+          return;
+        }
+
+        final text = slot.text.trim();
+        if (text.isEmpty) return;
+        final fontSize = (cw * 0.056 * slot.textScale).clamp(cw * 0.024, rect.height * 0.68);
+        final padX = cw * 0.03;
+        final anchor = switch (slot.align) {
+          OutlineAlign.left => 'start',
+          OutlineAlign.center => 'middle',
+          OutlineAlign.right => 'end',
+        };
+        final baseX = switch (slot.align) {
+          OutlineAlign.left => rect.left + padX,
+          OutlineAlign.center => rect.center.dx,
+          OutlineAlign.right => rect.right - padX,
+        };
+        final tx = baseX + slot.textOffsetX * (rect.width * 0.30);
+        final ty = rect.center.dy + slot.textOffsetY * (rect.height * 0.25);
+        final estW = math.min(rect.width - padX * 2, text.length * fontSize * 0.62);
+        final leftBoxX = switch (slot.align) {
+          OutlineAlign.left => tx,
+          OutlineAlign.center => tx - estW / 2,
+          OutlineAlign.right => tx - estW,
+        };
+        final textBounds = ui.Rect.fromCenter(
+          center: ui.Offset(leftBoxX + estW / 2, ty),
+          width: estW,
+          height: fontSize * 1.15,
+        );
+
+        if (slot.sketchStyle) {
+          final box = textBounds.inflate(fontSize * 0.32);
+          final rx = cw * 0.014;
+          final lightText = relativeLuminance(slot.textFill.primary.toARGB32()) > 0.65;
+          final fillHex = lightText ? '#1E1E1E' : '#FAF7F0';
+          final strokeHex = lightText ? '#FFE66D' : '#1E1E1E';
+          final shOff = math.max(1.5, cw * 0.008);
+          body.write(
+            '<rect x="${n(box.left + shOff)}" y="${n(box.top + shOff)}" width="${n(box.width)}" '
+            'height="${n(box.height)}" rx="${n(rx)}" fill="$strokeHex"/>',
+          );
+          body.write(
+            '<rect x="${n(box.left)}" y="${n(box.top)}" width="${n(box.width)}" '
+            'height="${n(box.height)}" rx="${n(rx)}" fill="$fillHex" stroke="$strokeHex" '
+            'stroke-width="${n(math.max(1.2, cw * 0.004))}"/>',
+          );
+        }
+
+        final family = slot.sketchStyle ? 'monospace' : 'sans-serif';
+        final weight = slot.bold ? '800' : '500';
+        final style = slot.italic ? ' font-style="italic"' : '';
         body.write(
-          '<text x="$cx" y="${n(y)}" text-anchor="middle" font-family="monospace" '
-          'font-size="${n(cw * 0.033)}" font-weight="600" fill="$fgHex" fill-opacity="0.72">'
-          '${_xmlEscape(card.subtitle!)}</text>',
+          '<text x="${n(tx)}" y="${n(ty)}" dominant-baseline="central" text-anchor="$anchor" '
+          'font-family="$family" font-size="${n(fontSize)}" font-weight="$weight"$style '
+          '${fillAttr(slot.textFill, textBounds)}>${_xmlEscape(text)}</text>',
         );
       }
-      if (card.badge != null) {
-        final pillW = cw * 0.34;
-        final pillH = h * 0.26;
-        final pillY = cw + h * 0.62;
-        body.write(
-          '<rect x="${n((cw - pillW) / 2)}" y="${n(pillY)}" width="${n(pillW)}" height="${n(pillH)}" '
-          'rx="${n(cw * 0.015)}" fill="#FFE66D" stroke="#1E1E1E" stroke-width="${n(cw * 0.004)}"/>',
-        );
-        body.write(
-          '<text x="$cx" y="${n(pillY + pillH * 0.68)}" text-anchor="middle" font-family="monospace" '
-          'font-size="${n(cw * 0.036)}" font-weight="800" fill="#1E1E1E">${_xmlEscape(card.badge!)}</text>',
-        );
-      } else {
-        body.write(
-          '<text x="$cx" y="${n(cw + h * 0.78)}" text-anchor="middle" font-family="monospace" '
-          'font-size="${n(cw * 0.025)}" font-weight="700" fill="$fgHex" fill-opacity="0.72">'
-          '${_xmlEscape(card.caption)}</text>',
+
+      if (config.hasAboveSlot) {
+        await writeSlot(
+          idPrefix: 'above',
+          rect: renderer.aboveBannerRect(cw, ch),
+          slot: config.outlineAbove,
+          slotImg: aboveImage,
+          isStandee: QrArtRenderer.slotHasBasicLabel(config, isTop: true),
         );
       }
-    } else if (isPolaroid) {
-      final h = ch - cw;
-      final isLightBg = config.transparentBackground ||
-          relativeLuminance(config.backgroundColor.toARGB32()) > 0.35;
-      final fgHex = isLightBg ? '#1E1E1E' : '#FFFFFF';
-      final cy = cw + h * 0.48;
-      body.write(
-        '<text x="${n(cw / 2)}" y="${n(cy)}" dominant-baseline="central" text-anchor="middle" '
-        'font-family="monospace" font-size="${n(cw * 0.028)}" font-weight="700" '
-        'letter-spacing="${n(cw * 0.005)}" fill="$fgHex" fill-opacity="0.72">SCAN QR CODE</text>',
-      );
+      if (config.hasBeneathSlot) {
+        await writeSlot(
+          idPrefix: 'beneath',
+          rect: renderer.beneathBannerRect(cw, ch),
+          slot: config.outlineBeneath,
+          slotImg: beneathImage,
+          isStandee: QrArtRenderer.slotHasBasicLabel(config, isTop: false),
+        );
+      }
     }
 
     final out = StringBuffer()
@@ -294,12 +510,22 @@ abstract final class QrExporter {
         'viewBox="0 0 $size $totalH" shape-rendering="geometricPrecision">',
       )
       ..write('<!-- QR v${matrix.version} · ECC ${matrix.ecc.letter} · ${matrix.size}x${matrix.size} modules -->');
+    if (renderer.hasShadowFrame && config.transparentBackground) {
+      final rx = isSketch ? cw * 0.035 : cw * 0.022;
+      defs.write(
+        '<mask id="shadowCut">'
+        '<rect x="0" y="0" width="$size" height="$totalH" fill="#FFFFFF"/>'
+        '<rect x="0" y="0" width="${n(cw)}" height="${n(ch)}" rx="${n(rx)}" fill="#000000"/>'
+        '</mask>',
+      );
+    }
     if (defs.isNotEmpty) out.write('<defs>$defs</defs>');
     if (renderer.hasShadowFrame) {
       final rx = isSketch ? cw * 0.035 : cw * 0.022;
+      final maskAttr = config.transparentBackground ? ' mask="url(#shadowCut)"' : '';
       out.write(
         '<rect x="${n(sh)}" y="${n(sh)}" width="${n(cw)}" height="${n(ch)}" '
-        'rx="${n(rx)}" fill="#1E1E1E"/>',
+        'rx="${n(rx)}" fill="#1E1E1E"$maskAttr/>',
       );
     }
     if (clipped) out.write('<g clip-path="url(#$clipId)">');
@@ -323,6 +549,7 @@ abstract final class QrExporter {
       case QrFrameStyle.rounded:
       case QrFrameStyle.stamp:
       case QrFrameStyle.ticket:
+      case QrFrameStyle.bubble:
         return;
       case QrFrameStyle.sketch:
         final bw = cw * 0.009;
@@ -391,8 +618,12 @@ abstract final class QrExporter {
           'rx="${n(math.max(0, cw * 0.022 - bw * 0.5))}" fill="none" stroke="#1E1E1E" stroke-width="${n(bw)}"/>',
         );
         final winInset = cw * 0.026;
+        final qrBox = renderer.qrApertureRect(cw, ch);
+        final winRect = renderer.config.outlineEnabled
+            ? qrBox.deflate(cw * 0.006)
+            : ui.Rect.fromLTWH(winInset, winInset, cw - winInset * 2, cw - winInset * 2);
         out.write(
-          '<rect x="${n(winInset)}" y="${n(winInset)}" width="${n(cw - winInset * 2)}" height="${n(cw - winInset * 2)}" '
+          '<rect x="${n(winRect.left)}" y="${n(winRect.top)}" width="${n(winRect.width)}" height="${n(winRect.height)}" '
           'rx="${n(cw * 0.012)}" fill="none" stroke="#1E1E1E" stroke-opacity="0.22" stroke-width="$fineW"/>',
         );
     }
@@ -435,6 +666,9 @@ abstract final class QrExporter {
     required QrMatrix matrix,
     QrSourceImage? image,
     QrSourceImage? bgImage,
+    QrSourceImage? outlineImage,
+    QrSourceImage? aboveImage,
+    QrSourceImage? beneathImage,
     String? fileName,
   }) async {
     final stamp = DateTime.now();
@@ -450,6 +684,9 @@ abstract final class QrExporter {
           matrix: matrix,
           image: image,
           bgImage: bgImage,
+          outlineImage: outlineImage,
+          aboveImage: aboveImage,
+          beneathImage: beneathImage,
           size: config.exportSize,
         );
         final outName = hasCustom ? '$base.png' : '${base}_${config.exportSize}.png';
@@ -460,6 +697,9 @@ abstract final class QrExporter {
           matrix: matrix,
           image: image,
           bgImage: bgImage,
+          outlineImage: outlineImage,
+          aboveImage: aboveImage,
+          beneathImage: beneathImage,
           size: config.exportSize,
         );
         return QrExportFile(

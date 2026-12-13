@@ -258,88 +258,10 @@ class _BulkQrScreenState extends State<BulkQrScreen> {
   }
 
   Future<void> _exportBatch() async {
-    final nameCtrl = TextEditingController(text: QrExporter.randomName(prefix: 'GenQR-Batch'));
-    var verifyBeforeSave = true;
-
     final result = await showDialog<({String name, bool check})>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => Dialog(
-          backgroundColor: Colors.transparent,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: SketchCard(
-              color: SketchColors.paper,
-              title: 'Name this batch',
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Each QR image will be named <Given-Name>-<number> and saved together as one batch in History.',
-                    style: Theme.of(ctx).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: SketchTextField(
-                          controller: nameCtrl,
-                          label: 'Batch name',
-                          hint: 'Event-Passes',
-                          icon: Icons.drive_file_rename_outline,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      SketchButton(
-                        label: 'Random',
-                        icon: Icons.shuffle,
-                        compact: true,
-                        color: SketchColors.cyan,
-                        onPressed: () {
-                          nameCtrl.text = QrExporter.randomName(prefix: 'GenQR-Batch');
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  SketchToggle(
-                    label: 'Check scan safety & optimise',
-                    subtitle: 'Verify each QR decodes cleanly before saving',
-                    value: verifyBeforeSave,
-                    onChanged: (v) => setModal(() => verifyBeforeSave = v),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      SketchButton(
-                        label: 'Cancel',
-                        color: Colors.white,
-                        compact: true,
-                        onPressed: () => Navigator.of(ctx).pop(),
-                      ),
-                      const SizedBox(width: 10),
-                      SketchButton(
-                        label: 'Save (${_configs.length})',
-                        icon: Icons.download,
-                        compact: true,
-                        onPressed: () => Navigator.of(ctx).pop((
-                          name: QrExporter.sanitizeBaseName(nameCtrl.text, fallback: 'GenQR-Batch'),
-                          check: verifyBeforeSave,
-                        )),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+      builder: (ctx) => _BatchSaveNameDialog(count: _configs.length),
     );
-    nameCtrl.dispose();
     if (result == null || !mounted) return;
 
     setState(() => _busy = true);
@@ -1040,6 +962,104 @@ class _BatchStyleControls extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+class _BatchSaveNameDialog extends StatefulWidget {
+  const _BatchSaveNameDialog({required this.count});
+  final int count;
+
+  @override
+  State<_BatchSaveNameDialog> createState() => _BatchSaveNameDialogState();
+}
+
+class _BatchSaveNameDialogState extends State<_BatchSaveNameDialog> {
+  late final TextEditingController _nameCtrl = TextEditingController(
+    text: QrExporter.randomName(prefix: 'GenQR-Batch'),
+  );
+  bool _verifyBeforeSave = true;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SketchCard(
+          color: SketchColors.paper,
+          title: 'Name this batch',
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Each QR image will be named <Given-Name>-<number> and saved together as one batch in History.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: SketchTextField(
+                      controller: _nameCtrl,
+                      label: 'Batch name',
+                      hint: 'Event-Passes',
+                      icon: Icons.drive_file_rename_outline,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SketchButton(
+                    label: 'Random',
+                    icon: Icons.shuffle,
+                    compact: true,
+                    color: SketchColors.cyan,
+                    onPressed: () {
+                      _nameCtrl.text = QrExporter.randomName(prefix: 'GenQR-Batch');
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SketchToggle(
+                label: 'Check scan safety & optimise',
+                subtitle: 'Verify each QR decodes cleanly before saving',
+                value: _verifyBeforeSave,
+                onChanged: (v) => setState(() => _verifyBeforeSave = v),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  SketchButton(
+                    label: 'Cancel',
+                    color: Colors.white,
+                    compact: true,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  const SizedBox(width: 10),
+                  SketchButton(
+                    label: 'Save (${widget.count})',
+                    icon: Icons.download,
+                    compact: true,
+                    onPressed: () => Navigator.of(context).pop((
+                      name: QrExporter.sanitizeBaseName(_nameCtrl.text, fallback: 'GenQR-Batch'),
+                      check: _verifyBeforeSave,
+                    )),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

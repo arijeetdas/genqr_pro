@@ -100,6 +100,8 @@ class _LandingScreenState extends State<LandingScreen> with TickerProviderStateM
           eyeFrameShape: EyeShape.rounded,
           frameStyle: QrFrameStyle.sketch,
           upiStandeeLabel: true,
+          outlineEnabled: true,
+          outlineColor: kWhite,
         ),
       ),
       (
@@ -115,6 +117,8 @@ class _LandingScreenState extends State<LandingScreen> with TickerProviderStateM
           eyePupilFill: QrFill.solid(Color(0xFF0B6E4F)),
           frameStyle: QrFrameStyle.ticket,
           wifiLabel: true,
+          outlineEnabled: true,
+          outlineColor: kWhite,
         ),
       ),
       (
@@ -600,7 +604,7 @@ class _TopBar extends StatelessWidget {
         children: [
           Row(
             children: [
-              const GenQrLogoMark(size: 32),
+              const GenQrLogoMark(size: 32, isPro: false),
               const SizedBox(width: 10),
               Text(
                 AppBrand.name.toUpperCase(),

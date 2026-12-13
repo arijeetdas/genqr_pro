@@ -147,9 +147,16 @@ abstract final class Shapes {
 // ===========================================================================
 
 class QrLayout {
-  QrLayout(this.size, this.n, int quietZone)
-    : m = size / (n + 2 * quietZone),
-      origin = (size / (n + 2 * quietZone)) * quietZone;
+  QrLayout(
+    this.size,
+    this.n,
+    int quietZone, {
+    this.offsetX = 0.0,
+    this.offsetY = 0.0,
+  }) : m = size / (n + 2 * quietZone),
+       origin = (size / (n + 2 * quietZone)) * quietZone,
+       originX = offsetX + (size / (n + 2 * quietZone)) * quietZone,
+       originY = offsetY + (size / (n + 2 * quietZone)) * quietZone;
 
   final double size;
   final int n;
@@ -157,11 +164,15 @@ class QrLayout {
   /// Module size in pixels.
   final double m;
   final double origin;
+  final double offsetX;
+  final double offsetY;
+  final double originX;
+  final double originY;
 
-  Rect get canvasRect => Rect.fromLTWH(0, 0, size, size);
-  Rect get matrixRect => Rect.fromLTWH(origin, origin, n * m, n * m);
-  double x(int col) => origin + col * m;
-  double y(int row) => origin + row * m;
+  Rect get canvasRect => Rect.fromLTWH(offsetX, offsetY, size, size);
+  Rect get matrixRect => Rect.fromLTWH(originX, originY, n * m, n * m);
+  double x(int col) => originX + col * m;
+  double y(int row) => originY + row * m;
   Rect eyeRect(int r0, int c0) => Rect.fromLTWH(x(c0), y(r0), 7 * m, 7 * m);
 }
 
@@ -193,7 +204,15 @@ class WeaveBatch {
 // ===========================================================================
 
 class QrArtRenderer {
-  QrArtRenderer({required this.config, required this.matrix, this.image, this.bgImage}) {
+  QrArtRenderer({
+    required this.config,
+    required this.matrix,
+    this.image,
+    this.bgImage,
+    this.outlineImage,
+    this.aboveImage,
+    this.beneathImage,
+  }) {
     _cut = _computeCutout();
   }
 
@@ -201,6 +220,9 @@ class QrArtRenderer {
   final QrMatrix matrix;
   final QrSourceImage? image;
   final QrSourceImage? bgImage;
+  final QrSourceImage? outlineImage;
+  final QrSourceImage? aboveImage;
+  final QrSourceImage? beneathImage;
 
   late final Uint8List? _cut;
 
@@ -210,13 +232,18 @@ class QrArtRenderer {
       !config.transparentBackground &&
       config.backgroundMode == BackgroundMode.image &&
       bgImage != null;
+  bool get showOutlineImage =>
+      config.outlineEnabled &&
+      config.outlineFillMode == BackgroundMode.image &&
+      outlineImage != null;
 
   static const double standeeExtraFraction = 0.24;
-  static const double polaroidExtraFraction = 0.16;
+  static const double outlineBandExtraFraction = 0.175;
 
-  /// Label card data shown beneath the QR frame when enabled for UPI or Wi-Fi.
+  /// Label card data shown beneath the QR frame when Outline + UPI/Wi-Fi is enabled.
   ({String title, String? subtitle, String caption, String? badge})? get footerCard {
     final q = config.content;
+    if (!config.outlineEnabled) return null;
     if (q.type == QrContentType.upi && config.upiStandeeLabel) {
       final payee = q.upiPayeeName.trim().isNotEmpty ? q.upiPayeeName.trim() : 'UPI Payment';
       final pa = q.upiId.trim();
@@ -241,22 +268,40 @@ class QrArtRenderer {
   }
 
   static bool hasFooterCard(QrDesignConfig cfg) =>
-      (cfg.content.type == QrContentType.upi && cfg.upiStandeeLabel) ||
-      (cfg.content.type == QrContentType.wifi && cfg.wifiLabel);
+      cfg.isUpiStandeeActive || cfg.isWifiLabelActive;
+
+  /// Whether the Top (`isTop: true`) or Bottom (`isTop: false`) Outline slot
+  /// holds the active UPI Standee / Wi-Fi SSID block:
+  /// - `above` -> Above slot
+  /// - `beneath` or `both` -> Beneath slot
+  static bool slotHasBasicLabel(QrDesignConfig cfg, {required bool isTop}) {
+    if (!hasFooterCard(cfg)) return false;
+    return isTop
+        ? cfg.outlinePlacement == OutlinePlacement.above
+        : cfg.outlinePlacement != OutlinePlacement.above;
+  }
+
+  static double extraTopFraction(QrDesignConfig cfg) {
+    if (!cfg.hasAboveSlot) return 0.0;
+    return slotHasBasicLabel(cfg, isTop: true) && cfg.isUpiStandeeActive
+        ? standeeExtraFraction
+        : outlineBandExtraFraction;
+  }
 
   static double extraBottomFraction(QrDesignConfig cfg) {
-    if (hasFooterCard(cfg)) return standeeExtraFraction;
-    if (cfg.frameStyle == QrFrameStyle.polaroid) return polaroidExtraFraction;
-    return 0.0;
+    if (!cfg.hasBeneathSlot) return 0.0;
+    return slotHasBasicLabel(cfg, isTop: false) && cfg.isUpiStandeeActive
+        ? standeeExtraFraction
+        : outlineBandExtraFraction;
   }
 
   bool get showStandee => footerCard != null;
 
   static double aspectRatioFor(QrDesignConfig cfg) =>
-      1.0 / (1.0 + extraBottomFraction(cfg));
+      1.0 / (1.0 + extraTopFraction(cfg) + extraBottomFraction(cfg));
 
   double totalHeight(double width) =>
-      width * (1.0 + extraBottomFraction(config));
+      width * (1.0 + extraTopFraction(config) + extraBottomFraction(config));
 
   int exportHeight(int width) => totalHeight(width.toDouble()).round();
 
@@ -271,13 +316,51 @@ class QrArtRenderer {
 
   double cardHeight(double width) => totalHeight(width) - sketchShadowOffset(width);
 
+  double outlineBezel(double cw) =>
+      config.outlineEnabled
+          ? (config.frameStyle == QrFrameStyle.polaroid ? cw * 0.036 : cw * 0.052)
+          : 0.0;
+
+  /// Inner QR card aperture rectangle inside `0..cw × 0..ch`.
+  Rect qrApertureRect(double cw, double ch) {
+    if (!config.outlineEnabled) return Rect.fromLTWH(0, 0, cw, cw);
+    final b = outlineBezel(cw);
+    final aboveH = cw * extraTopFraction(config);
+    final side = math.max(10.0, cw - 2 * b);
+    return Rect.fromLTWH(b, b + aboveH, side, side);
+  }
+
+  /// Upper Outline banner rectangle when [QrDesignConfig.hasAboveSlot] is true.
+  Rect aboveBannerRect(double cw, double ch) {
+    final b = outlineBezel(cw);
+    final qrBox = qrApertureRect(cw, ch);
+    final ptrClear =
+        config.frameStyle == QrFrameStyle.bubble && !config.hasBeneathSlot
+            ? cw * 0.044
+            : 0.0;
+    final top = b * 0.30;
+    final bottom = math.max(top + 8, qrBox.top - ptrClear - cw * 0.012);
+    return Rect.fromLTWH(b * 0.45, top, cw - b * 0.90, bottom - top);
+  }
+
+  /// Lower Outline banner rectangle when [QrDesignConfig.hasBeneathSlot] is true.
+  Rect beneathBannerRect(double cw, double ch) {
+    final b = outlineBezel(cw);
+    final qrBox = qrApertureRect(cw, ch);
+    final ptrClear = config.frameStyle == QrFrameStyle.bubble ? cw * 0.044 : 0.0;
+    final top = qrBox.bottom + ptrClear + cw * 0.012;
+    final bottom = ch - b * 0.30;
+    return Rect.fromLTWH(b * 0.45, top, cw - b * 0.90, math.max(8.0, bottom - top));
+  }
+
   /// Builds the outer card silhouette for `0..w × 0..h` for the active [QrFrameStyle].
   void buildFramePath(ShapeSink s, double w, double h) {
     switch (config.frameStyle) {
       case QrFrameStyle.card:
         Shapes.rect(s, 0, 0, w, h);
       case QrFrameStyle.rounded:
-        Shapes.rrectAll(s, Rect.fromLTWH(0, 0, w, h), w * 0.065);
+      case QrFrameStyle.bubble:
+        Shapes.rrectAll(s, Rect.fromLTWH(0, 0, w, h), w * 0.070);
       case QrFrameStyle.stamp:
         buildStampPath(s, w, h);
       case QrFrameStyle.ticket:
@@ -304,6 +387,58 @@ class QrArtRenderer {
       case QrFrameStyle.plaque:
         buildPlaquePath(s, w, h);
     }
+  }
+
+  /// Builds the inner rounded QR aperture (with inverted triangle pointer when
+  /// [QrFrameStyle.bubble] is active and Outline is enabled).
+  void buildInnerAperturePath(ShapeSink s, double cw, double ch) {
+    final qrBox = qrApertureRect(cw, ch);
+    final r = config.frameStyle == QrFrameStyle.bubble ? cw * 0.045 : cw * 0.030;
+    if (config.frameStyle != QrFrameStyle.bubble || !config.outlineEnabled) {
+      Shapes.rrectAll(s, qrBox, r);
+      return;
+    }
+
+    final pointUp = config.hasAboveSlot && !config.hasBeneathSlot;
+    final pointDown = config.hasBeneathSlot;
+    if (!pointUp && !pointDown) {
+      Shapes.rrectAll(s, qrBox, r);
+      return;
+    }
+
+    final x0 = qrBox.left;
+    final y0 = qrBox.top;
+    final x1 = qrBox.right;
+    final y1 = qrBox.bottom;
+    final halfBase = cw * 0.044;
+    final depth = cw * 0.046;
+    final safePad = r + halfBase + cw * 0.015;
+    final minCx = x0 + safePad;
+    final maxCx = x1 - safePad;
+    final cx = minCx + (maxCx - minCx) * ((config.pointerPosition.clamp(-1.0, 1.0) + 1.0) * 0.5);
+
+    s.moveTo(x0 + r, y0);
+    if (pointUp) {
+      s
+        ..lineTo(cx - halfBase, y0)
+        ..lineTo(cx, y0 - depth)
+        ..lineTo(cx + halfBase, y0);
+    }
+    s.lineTo(x1 - r, y0);
+    s.arcTo(x1, y0 + r, r, clockwise: true);
+    s.lineTo(x1, y1 - r);
+    s.arcTo(x1 - r, y1, r, clockwise: true);
+    if (pointDown) {
+      s
+        ..lineTo(cx + halfBase, y1)
+        ..lineTo(cx, y1 + depth)
+        ..lineTo(cx - halfBase, y1);
+    }
+    s.lineTo(x0 + r, y1);
+    s.arcTo(x0, y1 - r, r, clockwise: true);
+    s.lineTo(x0, y0 + r);
+    s.arcTo(x0 + r, y0, r, clockwise: true);
+    s.close();
   }
 
   /// Chamfered octagonal steel/print card frame.
@@ -428,7 +563,21 @@ class QrArtRenderer {
     s.close();
   }
 
-  QrLayout layout(double size) => QrLayout(cardWidth(size), matrix.size, config.quietZone);
+  QrLayout layout(double size) {
+    final cw = cardWidth(size);
+    final ch = cardHeight(size);
+    if (!config.outlineEnabled) {
+      return QrLayout(cw, matrix.size, config.quietZone);
+    }
+    final box = qrApertureRect(cw, ch);
+    return QrLayout(
+      box.width,
+      matrix.size,
+      config.quietZone,
+      offsetX: box.left,
+      offsetY: box.top,
+    );
+  }
 
   // ---------------------------------------------------------------- logo ---
 
@@ -467,8 +616,8 @@ class QrArtRenderer {
     if (!showLogo) return null;
     final r = _logoModuleRect;
     return Rect.fromLTWH(
-      l.origin + r.left * l.m,
-      l.origin + r.top * l.m,
+      l.originX + r.left * l.m,
+      l.originY + r.top * l.m,
       r.width * l.m,
       r.height * l.m,
     );
@@ -781,13 +930,27 @@ class QrArtRenderer {
     final clipped = config.frameStyle != QrFrameStyle.card;
 
     if (hasShadowFrame) {
+      final shadowRadius = isSketch ? cw * 0.035 : cw * 0.022;
       final shadow = ui.Path();
       Shapes.rrectAll(
         UiPathSink(shadow),
         Rect.fromLTWH(sh, sh, cw, ch),
-        isSketch ? cw * 0.035 : cw * 0.022,
+        shadowRadius,
       );
-      canvas.drawPath(shadow, Paint()..color = kInk);
+      if (config.transparentBackground) {
+        final cardBody = ui.Path();
+        Shapes.rrectAll(
+          UiPathSink(cardBody),
+          Rect.fromLTWH(0, 0, cw, ch),
+          shadowRadius,
+        );
+        canvas.drawPath(
+          ui.Path.combine(ui.PathOperation.difference, shadow, cardBody),
+          Paint()..color = kInk,
+        );
+      } else {
+        canvas.drawPath(shadow, Paint()..color = kInk);
+      }
     }
 
     if (clipped) {
@@ -797,32 +960,125 @@ class QrArtRenderer {
       canvas.clipPath(frame);
     }
 
-    if (!config.transparentBackground) {
-      final cardRect = Rect.fromLTWH(0, 0, cw, ch);
-      canvas.drawRect(cardRect, config.effectiveBackgroundFill.paintFor(cardRect));
-      if (showBgImage) {
-        _drawCroppedImage(
-          canvas,
-          bgImage!,
-          cardRect,
-          Paint()
-            ..filterQuality = FilterQuality.high
-            ..isAntiAlias = true
-            ..color = Color.fromRGBO(0, 0, 0, config.bgImageOpacity),
-          zoom: config.bgImageZoom,
-          offsetX: config.bgImageOffsetX,
-          offsetY: config.bgImageOffsetY,
-        );
-        final margin = bgMarginRect(l, cardRect);
-        if (margin != null) {
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(margin, Radius.circular(l.m * 0.45)),
-            Paint()..color = config.lightColor,
+    final cardRect = Rect.fromLTWH(0, 0, cw, ch);
+    if (config.outlineEnabled) {
+      // Paint outer Outline bezel fill (completely separate from inner QR styling).
+      final aperture = ui.Path();
+      buildInnerAperturePath(UiPathSink(aperture), cw, ch);
+      if (config.transparentBackground) {
+        final full = ui.Path()..addRect(cardRect);
+        final bezelOnly = ui.Path.combine(ui.PathOperation.difference, full, aperture);
+        canvas.save();
+        canvas.clipPath(bezelOnly);
+        _paintOutlineBackground(canvas, cardRect);
+        canvas.restore();
+      } else {
+        _paintOutlineBackground(canvas, cardRect);
+      }
+
+      // Clip & paint inner QR window independently.
+      final qrRect = qrApertureRect(cw, ch);
+      canvas.save();
+      canvas.clipPath(aperture);
+      if (!config.transparentBackground) {
+        canvas.drawRect(aperture.getBounds(), config.effectiveBackgroundFill.paintFor(qrRect));
+        if (showBgImage) {
+          _drawCroppedImage(
+            canvas,
+            bgImage!,
+            qrRect,
+            Paint()
+              ..filterQuality = FilterQuality.high
+              ..isAntiAlias = true
+              ..color = Color.fromRGBO(0, 0, 0, config.bgImageOpacity),
+            zoom: config.bgImageZoom,
+            offsetX: config.bgImageOffsetX,
+            offsetY: config.bgImageOffsetY,
           );
+          final margin = bgMarginRect(l, qrRect);
+          if (margin != null) {
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(margin, Radius.circular(l.m * 0.45)),
+              Paint()..color = config.lightColor,
+            );
+          }
         }
       }
+      _paintQrCodeLayer(canvas, l);
+      canvas.restore();
+
+      if (config.hasAboveSlot) {
+        _paintOutlineSlot(
+          canvas,
+          rect: aboveBannerRect(cw, ch),
+          slot: config.outlineAbove,
+          slotImage: aboveImage,
+          cw: cw,
+          isStandeeSlot: slotHasBasicLabel(config, isTop: true),
+        );
+      }
+      if (config.hasBeneathSlot) {
+        _paintOutlineSlot(
+          canvas,
+          rect: beneathBannerRect(cw, ch),
+          slot: config.outlineBeneath,
+          slotImage: beneathImage,
+          cw: cw,
+          isStandeeSlot: slotHasBasicLabel(config, isTop: false),
+        );
+      }
+    } else {
+      if (!config.transparentBackground) {
+        canvas.drawRect(cardRect, config.effectiveBackgroundFill.paintFor(cardRect));
+        if (showBgImage) {
+          _drawCroppedImage(
+            canvas,
+            bgImage!,
+            cardRect,
+            Paint()
+              ..filterQuality = FilterQuality.high
+              ..isAntiAlias = true
+              ..color = Color.fromRGBO(0, 0, 0, config.bgImageOpacity),
+            zoom: config.bgImageZoom,
+            offsetX: config.bgImageOffsetX,
+            offsetY: config.bgImageOffsetY,
+          );
+          final margin = bgMarginRect(l, cardRect);
+          if (margin != null) {
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(margin, Radius.circular(l.m * 0.45)),
+              Paint()..color = config.lightColor,
+            );
+          }
+        }
+      }
+      _paintQrCodeLayer(canvas, l);
     }
 
+    if (clipped) canvas.restore();
+
+    _paintFrameDecoration(canvas, cw, ch);
+  }
+
+  void _paintOutlineBackground(Canvas canvas, Rect cardRect) {
+    canvas.drawRect(cardRect, config.effectiveOutlineFill.paintFor(cardRect));
+    if (showOutlineImage) {
+      _drawCroppedImage(
+        canvas,
+        outlineImage!,
+        cardRect,
+        Paint()
+          ..filterQuality = FilterQuality.high
+          ..isAntiAlias = true
+          ..color = Color.fromRGBO(0, 0, 0, config.outlineImageOpacity),
+        zoom: config.outlineImageZoom,
+        offsetX: config.outlineImageOffsetX,
+        offsetY: config.outlineImageOffsetY,
+      );
+    }
+  }
+
+  void _paintQrCodeLayer(Canvas canvas, QrLayout l) {
     if (showWeave) {
       if (!showBgImage && config.backgroundMode != BackgroundMode.gradient) {
         canvas.drawRect(l.matrixRect, Paint()..color = config.lightColor);
@@ -845,14 +1101,6 @@ class QrArtRenderer {
     }
 
     if (showLogo) _paintLogo(canvas, l);
-    if (showStandee) {
-      _paintStandee(canvas, cw, ch - cw);
-    } else if (config.frameStyle == QrFrameStyle.polaroid) {
-      _paintPolaroidFooter(canvas, cw, ch - cw);
-    }
-    if (clipped) canvas.restore();
-
-    _paintFrameDecoration(canvas, cw, ch);
   }
 
   void _paintFrameDecoration(Canvas canvas, double cw, double ch) {
@@ -862,6 +1110,7 @@ class QrArtRenderer {
       case QrFrameStyle.rounded:
       case QrFrameStyle.stamp:
       case QrFrameStyle.ticket:
+      case QrFrameStyle.bubble:
         return;
       case QrFrameStyle.sketch:
         final bw = cw * 0.009;
@@ -997,12 +1246,12 @@ class QrArtRenderer {
             ..strokeWidth = bw,
         );
         final winInset = cw * 0.026;
+        final qrBox = qrApertureRect(cw, ch);
+        final winRect = config.outlineEnabled
+            ? qrBox.deflate(cw * 0.006)
+            : Rect.fromLTWH(winInset, winInset, cw - winInset * 2, cw - winInset * 2);
         final win = ui.Path();
-        Shapes.rrectAll(
-          UiPathSink(win),
-          Rect.fromLTWH(winInset, winInset, cw - winInset * 2, cw - winInset * 2),
-          cw * 0.012,
-        );
+        Shapes.rrectAll(UiPathSink(win), winRect, cw * 0.012);
         canvas.drawPath(
           win,
           Paint()
@@ -1013,129 +1262,293 @@ class QrArtRenderer {
     }
   }
 
-  void _paintPolaroidFooter(Canvas canvas, double w, double h) {
-    final isLightBg = config.transparentBackground ||
-        relativeLuminance(config.backgroundColor.toARGB32()) > 0.35;
-    final fg = isLightBg ? kInk : kWhite;
-    final captionTp = TextPainter(
-      text: TextSpan(
-        text: 'SCAN QR CODE',
-        style: TextStyle(
-          color: fg.withValues(alpha: 0.72),
-          fontSize: w * 0.028,
-          fontWeight: FontWeight.w700,
-          letterSpacing: w * 0.005,
-          fontFamily: 'monospace',
-          fontFamilyFallback: const ['Menlo', 'Consolas', 'Courier New'],
-        ),
-      ),
-      textAlign: TextAlign.center,
-      maxLines: 1,
-      textDirection: TextDirection.ltr,
-    )..layout(maxWidth: w * 0.76);
-    final cy = w + h * 0.48;
-    captionTp.paint(canvas, Offset((w - captionTp.width) / 2, cy - captionTp.height / 2));
-    final dotR = math.max(1.5, w * 0.0055);
-    final dotPaint = Paint()..color = fg.withValues(alpha: 0.45);
-    canvas.drawCircle(Offset((w - captionTp.width) / 2 - w * 0.032, cy), dotR, dotPaint);
-    canvas.drawCircle(Offset((w + captionTp.width) / 2 + w * 0.032, cy), dotR, dotPaint);
+  /// Computes exact target rectangle for an Outline slot's custom badge image.
+  Rect? slotImageRect(QrOutlineSlot slot, Rect slotRect, QrSourceImage? slotImg) {
+    if (slotImg == null) return null;
+    final imgH = (slotRect.height * 0.62 * slot.imageScale).clamp(12.0, slotRect.height * 0.92);
+    final aspect = slotImg.width / math.max(1, slotImg.height);
+    final imgW = (imgH * aspect).clamp(slotRect.height * 0.28, slotRect.width * 0.42);
+    final cx = slotRect.center.dx + slot.imageOffsetX * (slotRect.width * 0.36);
+    final cy = slotRect.center.dy + slot.imageOffsetY * (slotRect.height * 0.24);
+    return Rect.fromCenter(center: Offset(cx, cy), width: imgW, height: imgH);
   }
 
-  void _paintStandee(Canvas canvas, double w, double h) {
-    final card = footerCard;
-    if (card == null) return;
-    final top = w;
-    final isLightBg = config.transparentBackground ||
-        relativeLuminance(config.backgroundColor.toARGB32()) > 0.35;
-    final fg = isLightBg ? kInk : kWhite;
-    final muted = fg.withValues(alpha: 0.72);
-    final padX = w * 0.08;
+  void _paintOutlineSlot(
+    Canvas canvas, {
+    required Rect rect,
+    required QrOutlineSlot slot,
+    required QrSourceImage? slotImage,
+    required double cw,
+    required bool isStandeeSlot,
+  }) {
+    final imgDst = slotImageRect(slot, rect, slotImage);
+    if (slotImage != null && imgDst != null) {
+      final r = Radius.circular(imgDst.height * 0.16);
+      canvas.save();
+      canvas.clipRRect(RRect.fromRectAndRadius(imgDst, r));
+      _drawCroppedImage(
+        canvas,
+        slotImage,
+        imgDst,
+        Paint()
+          ..filterQuality = FilterQuality.high
+          ..isAntiAlias = true,
+        zoom: 1.0,
+        offsetX: 0.0,
+        offsetY: 0.0,
+      );
+      canvas.restore();
+    }
 
-    canvas.drawLine(
-      Offset(padX, top - w * 0.01),
-      Offset(w - padX, top - w * 0.01),
-      Paint()
-        ..color = fg.withValues(alpha: 0.18)
-        ..strokeWidth = math.max(1.0, w * 0.003),
+    if (isStandeeSlot) {
+      _paintStandee(canvas, cw, rect, slot);
+      return;
+    }
+
+    final text = slot.text.trim();
+    if (text.isEmpty) return;
+
+    final fontSize = (cw * 0.056 * slot.textScale).clamp(cw * 0.024, rect.height * 0.68);
+    final padX = cw * 0.03;
+    final maxW = math.max(20.0, rect.width - padX * 2);
+    final baseStyle = TextStyle(
+      fontSize: fontSize,
+      fontWeight: slot.bold ? FontWeight.w800 : FontWeight.w500,
+      fontStyle: slot.italic ? FontStyle.italic : FontStyle.normal,
+      fontFamily: slot.sketchStyle ? 'monospace' : null,
+      fontFamilyFallback: slot.sketchStyle ? const ['Menlo', 'Consolas', 'Courier New'] : null,
+      letterSpacing: slot.sketchStyle ? fontSize * 0.04 : 0.4,
     );
 
-    TextPainter makeText(String text, double fontSize, FontWeight weight, Color color,
-        {String? family}) {
+    final measure = TextPainter(
+      text: TextSpan(text: text, style: baseStyle.copyWith(color: slot.textFill.primary)),
+      maxLines: 1,
+      ellipsis: '…',
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: maxW);
+
+    final baseAnchorX = switch (slot.align) {
+      OutlineAlign.left => rect.left + padX,
+      OutlineAlign.center => rect.center.dx - measure.width / 2,
+      OutlineAlign.right => rect.right - padX - measure.width,
+    };
+    final tx = baseAnchorX + slot.textOffsetX * (rect.width * 0.30);
+    final ty = rect.center.dy - measure.height / 2 + slot.textOffsetY * (rect.height * 0.25);
+    final textBounds = Rect.fromLTWH(tx, ty, measure.width, measure.height);
+
+    if (slot.sketchStyle) {
+      final pill = RRect.fromRectAndRadius(
+        textBounds.inflate(fontSize * 0.36),
+        Radius.circular(cw * 0.014),
+      );
+      final lightText = relativeLuminance(slot.textFill.primary.toARGB32()) > 0.65;
+      final fillColor = lightText ? kInk : const Color(0xFFFAF7F0);
+      final strokeColor = lightText ? const Color(0xFFFFE66D) : kInk;
+      final shOff = math.max(1.5, cw * 0.008);
+      canvas.drawRRect(pill.shift(Offset(shOff, shOff)), Paint()..color = strokeColor);
+      canvas.drawRRect(pill, Paint()..color = fillColor);
+      canvas.drawRRect(
+        pill,
+        Paint()
+          ..color = strokeColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.2, cw * 0.004),
+      );
+    }
+
+    final TextPainter paintTp;
+    if (slot.textFill.isGradient) {
+      paintTp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: baseStyle.copyWith(foreground: slot.textFill.paintFor(textBounds)),
+        ),
+        maxLines: 1,
+        ellipsis: '…',
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: maxW);
+    } else {
+      paintTp = measure;
+    }
+    paintTp.paint(canvas, Offset(tx, ty));
+    if (paintTp != measure) paintTp.dispose();
+    measure.dispose();
+  }
+
+  void _paintStandee(Canvas canvas, double w, Rect rect, QrOutlineSlot slot) {
+    final card = footerCard;
+    if (card == null) return;
+    final h = rect.height;
+    final scale = slot.textScale.clamp(0.6, 1.6);
+    final padX = w * 0.06;
+    final maxW = math.max(20.0, rect.width - padX * 2);
+    final textAlign = switch (slot.align) {
+      OutlineAlign.left => TextAlign.left,
+      OutlineAlign.center => TextAlign.center,
+      OutlineAlign.right => TextAlign.right,
+    };
+    final fontStyle = slot.italic ? FontStyle.italic : FontStyle.normal;
+    final titleWeight = slot.bold ? FontWeight.w800 : FontWeight.w600;
+    final subWeight = slot.bold ? FontWeight.w600 : FontWeight.w400;
+    final capWeight = slot.bold ? FontWeight.w700 : FontWeight.w500;
+
+    final titleSize = (w * 0.048 * scale).clamp(w * 0.022, h * 0.36);
+    final subSize = (w * 0.033 * scale).clamp(w * 0.016, h * 0.24);
+    final capSize = (w * 0.025 * scale).clamp(w * 0.014, h * 0.20);
+    final badgeSize = (w * 0.036 * scale).clamp(w * 0.018, h * 0.28);
+
+    TextPainter makeText(
+      String text,
+      double fontSize,
+      FontWeight weight, {
+      Color? color,
+      Paint? foreground,
+      String? family,
+    }) {
       return TextPainter(
         text: TextSpan(
           text: text,
           style: TextStyle(
-            color: color,
+            color: foreground == null ? color : null,
+            foreground: foreground,
             fontSize: fontSize,
             fontWeight: weight,
+            fontStyle: fontStyle,
             fontFamily: family,
             fontFamilyFallback: family == 'monospace'
                 ? const ['Menlo', 'Consolas', 'Courier New']
                 : null,
           ),
         ),
-        textAlign: TextAlign.center,
+        textAlign: textAlign,
         maxLines: 1,
         ellipsis: '…',
         textDirection: TextDirection.ltr,
-      )..layout(maxWidth: w - padX * 2);
+      )..layout(maxWidth: maxW);
     }
 
-    final nameTp = makeText(card.title, w * 0.048, FontWeight.w800, fg);
-    final idTp = card.subtitle != null
-        ? makeText(card.subtitle!, w * 0.033, FontWeight.w600, muted, family: 'monospace')
-        : null;
+    final baseColor = slot.textFill.primary;
+    final mutedColor = baseColor.withValues(alpha: 0.78);
     final hasBadge = card.badge != null;
-    final caption = hasBadge
-        ? makeText(card.badge!, w * 0.036, FontWeight.w800, kInk, family: 'monospace')
-        : makeText(card.caption, w * 0.025, FontWeight.w700, muted, family: 'monospace');
 
-    final gap1 = h * 0.08;
-    final gap2 = h * 0.11;
-    final badgePadY = hasBadge ? h * 0.06 : 0.0;
-    final contentH = nameTp.height +
-        (idTp != null ? gap1 + idTp.height : 0.0) +
+    final mName = makeText(card.title, titleSize, titleWeight, color: baseColor);
+    final mId = card.subtitle != null
+        ? makeText(card.subtitle!, subSize, subWeight, color: mutedColor, family: 'monospace')
+        : null;
+    final mCap = hasBadge
+        ? makeText(card.badge!, badgeSize, titleWeight, color: kInk, family: 'monospace')
+        : makeText(card.caption, capSize, capWeight, color: mutedColor, family: 'monospace');
+
+    final gap1 = h * 0.06;
+    final gap2 = h * 0.09;
+    final badgePadY = hasBadge ? h * 0.05 : 0.0;
+    final badgePadX = hasBadge ? w * 0.038 : 0.0;
+    final contentH = mName.height +
+        (mId != null ? gap1 + mId.height : 0.0) +
         gap2 +
-        caption.height +
+        mCap.height +
         badgePadY * 2;
-    var y = top + (h - contentH) * 0.42;
+    final dx = slot.textOffsetX * (rect.width * 0.24);
+    final dy = slot.textOffsetY * (rect.height * 0.20);
+    final startY = rect.center.dy - contentH / 2 + dy;
 
-    nameTp.paint(canvas, Offset((w - nameTp.width) / 2, y));
+    double alignX(double itemWidth) {
+      final base = switch (slot.align) {
+        OutlineAlign.left => rect.left + padX,
+        OutlineAlign.center => rect.center.dx - itemWidth / 2,
+        OutlineAlign.right => rect.right - padX - itemWidth,
+      };
+      return base + dx;
+    }
+
+    final nameX = alignX(mName.width);
+    final idX = mId != null ? alignX(mId.width) : 0.0;
+    final capBoxW = mCap.width + badgePadX * 2;
+    final capBoxX = alignX(capBoxW);
+
+    final minX = math.min(
+      nameX,
+      math.min(mId != null ? idX : nameX, capBoxX),
+    );
+    final maxX = math.max(
+      nameX + mName.width,
+      math.max(mId != null ? idX + mId.width : nameX + mName.width, capBoxX + capBoxW),
+    );
+    final blockBounds = Rect.fromLTWH(minX, startY, math.max(10.0, maxX - minX), contentH);
+
+    if (slot.sketchStyle) {
+      final pill = RRect.fromRectAndRadius(
+        blockBounds.inflate(w * 0.022),
+        Radius.circular(w * 0.018),
+      );
+      final lightText = relativeLuminance(baseColor.toARGB32()) > 0.65;
+      final fillColor = lightText ? kInk : const Color(0xFFFAF7F0);
+      final strokeColor = lightText ? const Color(0xFFFFE66D) : kInk;
+      final shOff = math.max(1.5, w * 0.008);
+      canvas.drawRRect(pill.shift(Offset(shOff, shOff)), Paint()..color = strokeColor);
+      canvas.drawRRect(pill, Paint()..color = fillColor);
+      canvas.drawRRect(
+        pill,
+        Paint()
+          ..color = strokeColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.2, w * 0.004),
+      );
+    }
+
+    final TextPainter nameTp;
+    final TextPainter? idTp;
+    final TextPainter capTp;
+    if (slot.textFill.isGradient) {
+      final gradPaint = slot.textFill.paintFor(blockBounds);
+      nameTp = makeText(card.title, titleSize, titleWeight, foreground: gradPaint);
+      idTp = card.subtitle != null
+          ? makeText(card.subtitle!, subSize, subWeight, foreground: gradPaint, family: 'monospace')
+          : null;
+      capTp = hasBadge
+          ? mCap
+          : makeText(card.caption, capSize, capWeight, foreground: gradPaint, family: 'monospace');
+    } else {
+      nameTp = mName;
+      idTp = mId;
+      capTp = mCap;
+    }
+
+    var y = startY;
+    nameTp.paint(canvas, Offset(nameX, y));
     y += nameTp.height;
-    nameTp.dispose();
 
     if (idTp != null) {
       y += gap1;
-      idTp.paint(canvas, Offset((w - idTp.width) / 2, y));
+      idTp.paint(canvas, Offset(idX, y));
       y += idTp.height;
-      idTp.dispose();
     }
 
     y += gap2;
     if (hasBadge) {
-      final badgePadX = w * 0.04;
-      final pill = RRect.fromRectAndRadius(
-        Rect.fromLTWH(
-          (w - caption.width) / 2 - badgePadX,
-          y,
-          caption.width + badgePadX * 2,
-          caption.height + badgePadY * 2,
-        ),
+      final badgePill = RRect.fromRectAndRadius(
+        Rect.fromLTWH(capBoxX, y, capBoxW, capTp.height + badgePadY * 2),
         Radius.circular(w * 0.015),
       );
-      canvas.drawRRect(pill, Paint()..color = const Color(0xFFFFE66D));
+      canvas.drawRRect(badgePill, Paint()..color = const Color(0xFFFFE66D));
       canvas.drawRRect(
-        pill,
+        badgePill,
         Paint()
           ..color = kInk
           ..style = PaintingStyle.stroke
           ..strokeWidth = math.max(1.0, w * 0.004),
       );
-      caption.paint(canvas, Offset((w - caption.width) / 2, y + badgePadY));
+      capTp.paint(canvas, Offset(capBoxX + badgePadX, y + badgePadY));
     } else {
-      caption.paint(canvas, Offset((w - caption.width) / 2, y));
+      capTp.paint(canvas, Offset(capBoxX, y));
     }
-    caption.dispose();
+
+    if (nameTp != mName) nameTp.dispose();
+    if (idTp != null && idTp != mId) idTp.dispose();
+    if (capTp != mCap) capTp.dispose();
+    mName.dispose();
+    mId?.dispose();
+    mCap.dispose();
   }
 
   void _paintWeave(Canvas canvas, WeaveBatch b) {
@@ -1244,6 +1657,9 @@ class QrArtPainter extends CustomPainter {
     required this.matrix,
     this.image,
     this.bgImage,
+    this.outlineImage,
+    this.aboveImage,
+    this.beneathImage,
     this.message,
   });
 
@@ -1251,6 +1667,9 @@ class QrArtPainter extends CustomPainter {
   final QrMatrix? matrix;
   final QrSourceImage? image;
   final QrSourceImage? bgImage;
+  final QrSourceImage? outlineImage;
+  final QrSourceImage? aboveImage;
+  final QrSourceImage? beneathImage;
 
   /// Shown when there is no matrix (empty or invalid content).
   final String? message;
@@ -1266,7 +1685,15 @@ class QrArtPainter extends CustomPainter {
       canvas.restore();
       return;
     }
-    final renderer = QrArtRenderer(config: config, matrix: mtx, image: image, bgImage: bgImage);
+    final renderer = QrArtRenderer(
+      config: config,
+      matrix: mtx,
+      image: image,
+      bgImage: bgImage,
+      outlineImage: outlineImage,
+      aboveImage: aboveImage,
+      beneathImage: beneathImage,
+    );
     final aspect = QrArtRenderer.aspectRatioFor(config);
     final w = math.min(size.width, size.height * aspect);
     final h = renderer.totalHeight(w);
@@ -1332,5 +1759,8 @@ class QrArtPainter extends CustomPainter {
       old.matrix != matrix ||
       old.image != image ||
       old.bgImage != bgImage ||
+      old.outlineImage != outlineImage ||
+      old.aboveImage != aboveImage ||
+      old.beneathImage != beneathImage ||
       old.message != message;
 }

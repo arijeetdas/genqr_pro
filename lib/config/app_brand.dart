@@ -32,7 +32,11 @@ enum ProFeature {
   ),
   premiumFrames(
     'Premium export frames',
-    'Collector Chamfer, Scallop, Plaque, and Polaroid export frames.',
+    'Collector Chamfer, Scallop, Plaque, Polaroid, and Bubble pointer frames.',
+  ),
+  outlineStudio(
+    'Custom Outline studio',
+    'Custom outline colors, gradients, images, Above/Beneath slots, text gradients, and banner graphics.',
   ),
   smartScanCheck(
     'Smart scan check & auto-optimise',

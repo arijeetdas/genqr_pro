@@ -1235,9 +1235,14 @@ class _TabPainter extends CustomPainter {
 // ===========================================================================
 
 /// Shows [builder] inside a sketch card dialog.
-Future<T?> showSketchDialog<T>(BuildContext context, WidgetBuilder builder) {
+Future<T?> showSketchDialog<T>(
+  BuildContext context,
+  WidgetBuilder builder, {
+  bool barrierDismissible = true,
+}) {
   return showDialog<T>(
     context: context,
+    barrierDismissible: barrierDismissible,
     barrierColor: const Color(0x591E1E1E),
     builder: (context) => Dialog(
       insetPadding: const EdgeInsets.all(20),
@@ -1318,12 +1323,12 @@ Future<void> showProUpgradeDialog(BuildContext context, {ProFeature? feature}) {
               : '${feature.description} Available in ${AppBrand.proName} for Android and iOS.',
           style: theme.bodyMedium,
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         const SketchSectionLabel('In GenQR Pro', highlight: SketchColors.cyan),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         for (final f in ProFeature.values)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
+            padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1344,7 +1349,7 @@ Future<void> showProUpgradeDialog(BuildContext context, {ProFeature? feature}) {
               ],
             ),
           ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         Wrap(
           spacing: 10,
           runSpacing: 10,
@@ -1361,7 +1366,7 @@ Future<void> showProUpgradeDialog(BuildContext context, {ProFeature? feature}) {
             ),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         Text(
           'GenQR Pro is completely free of cost and is currently available for the above platforms.',
           style: theme.bodyMedium!.copyWith(
@@ -1369,7 +1374,7 @@ Future<void> showProUpgradeDialog(BuildContext context, {ProFeature? feature}) {
             color: SketchColors.ink,
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         Align(
           alignment: Alignment.centerRight,
           child: SketchButton(
@@ -1652,64 +1657,169 @@ class ProUpgradeBanner extends StatelessWidget {
 // Brand mark & scan-safety meter
 // ===========================================================================
 
-/// Tiny procedural logo: a sketched QR corner on a highlighter tile.
+/// Website uses the exact favicon image asset; App paints the B(C) double-plaque mark.
 class GenQrLogoMark extends StatelessWidget {
-  const GenQrLogoMark({super.key, this.size = 36});
+  const GenQrLogoMark({super.key, this.size = 36, this.isPro});
   final double size;
+  final bool? isPro;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final proMode = isPro ?? AppBrand.isPro;
+    if (!proMode) {
+      return Image.asset(
+        'assets/web_header_logo.png',
+        width: size,
+        height: size,
+        filterQuality: FilterQuality.medium,
+      );
+    }
+    return SizedBox(
       width: size,
       height: size,
-      decoration: sketchBox(color: SketchColors.yellow, shadow: const Offset(2, 2), radius: 5),
-      child: CustomPaint(painter: const _LogoPainter()),
+      child: const CustomPaint(painter: _LogoPainter(isPro: true)),
     );
   }
 }
 
 class _LogoPainter extends CustomPainter {
-  const _LogoPainter();
+  const _LogoPainter({required this.isPro});
+  final bool isPro;
+
+  static const _kInk = Color(0xFF191B20);
+  static const _kTealInk = Color(0xFF139A91);
+  static const _kYellowDeep = Color(0xFFF7CE3E);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final u = size.width / 9;
-    final ink = Paint()..color = SketchColors.ink;
-    void eye(double x, double y, {bool accentPupil = false}) {
-      final o = Rect.fromLTWH(x * u, y * u, 3 * u, 3 * u);
-      final path = Path()
-        ..fillType = PathFillType.evenOdd
-        ..addRRect(RRect.fromRectAndRadius(o, Radius.circular(u * 0.6)))
-        ..addRect(o.deflate(u * 0.6));
-      canvas.drawPath(path, ink);
-      canvas.drawRect(
-        o.deflate(u * 1.05),
-        accentPupil ? (Paint()..color = SketchColors.coral) : ink,
-      );
+    final s = size.width / 108.0;
+    canvas.save();
+    canvas.scale(s, s);
+
+    // Matches web/favicon.png exactly (no extra outer frame):
+    // Cyan offset backing plaque + Sunlit Yellow front QR plaque.
+    const plaque = Rect.fromLTWH(8, 8, 84, 84);
+    final offsetRect = plaque.shift(const Offset(8, 8));
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(offsetRect, const Radius.circular(20)),
+      Paint()..color = SketchColors.cyan,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(offsetRect, const Radius.circular(20)),
+      Paint()
+        ..color = _kInk
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.6,
+    );
+
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(plaque, const Radius.circular(20)),
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [SketchColors.yellow, _kYellowDeep],
+        ).createShader(plaque),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(plaque, const Radius.circular(20)),
+      Paint()
+        ..color = _kInk
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4.2,
+    );
+
+    const box = Rect.fromLTWH(20, 20, 60, 60);
+    const u = 6.0;
+    const eyeSize = 4.25 * u;
+    const stroke = 0.78 * u;
+
+    Path leaf(Rect r, {required bool inner}) {
+      final rad = r.width * (inner ? 0.16 : 0.24);
+      return Path()
+        ..addRRect(
+          RRect.fromRectAndCorners(
+            r,
+            topLeft: Radius.circular(rad * 1.45),
+            topRight: Radius.circular(rad * 0.35),
+            bottomRight: Radius.circular(rad * 1.45),
+            bottomLeft: Radius.circular(rad * 0.35),
+          ),
+        );
     }
 
-    eye(1.2, 1.2);
-    eye(4.8, 1.2, accentPupil: true);
-    eye(1.2, 4.8);
-    // Clean, non-overlapping bottom-right modules + signature 4-point sparkle.
-    for (final (x, y) in [(5.25, 5.25), (6.95, 5.25), (5.25, 6.95)]) {
-      canvas.drawCircle(Offset(x * u + u * 0.4, y * u + u * 0.4), u * 0.42, ink);
+    final inkPaint = Paint()..color = _kInk;
+    for (final (pos, pupilColor) in [
+      (Offset(box.left, box.top), _kInk),
+      (Offset(box.right - eyeSize, box.top), SketchColors.coral),
+      (Offset(box.left, box.bottom - eyeSize), _kInk),
+    ]) {
+      final outer = Rect.fromLTWH(pos.dx, pos.dy, eyeSize, eyeSize);
+      final inner = outer.deflate(stroke);
+      canvas.drawPath(
+        Path.combine(
+          PathOperation.difference,
+          leaf(outer, inner: false),
+          leaf(inner, inner: true),
+        ),
+        inkPaint,
+      );
+      final pRect = outer.deflate(1.42 * u);
+      canvas.drawPath(leaf(pRect, inner: false), Paint()..color = pupilColor);
     }
-    final sx = 6.95 * u + u * 0.4;
-    final sy = 6.95 * u + u * 0.4;
-    final sr = u * 0.88;
-    final sp = Path()
-      ..moveTo(sx, sy - sr)
-      ..quadraticBezierTo(sx + sr * 0.14, sy - sr * 0.14, sx + sr, sy)
-      ..quadraticBezierTo(sx + sr * 0.14, sy + sr * 0.14, sx, sy + sr)
-      ..quadraticBezierTo(sx - sr * 0.14, sy + sr * 0.14, sx - sr, sy)
-      ..quadraticBezierTo(sx - sr * 0.14, sy - sr * 0.14, sx, sy - sr)
-      ..close();
-    canvas.drawPath(sp, ink);
+
+    final br = Rect.fromLTWH(box.right - eyeSize, box.bottom - eyeSize, eyeSize, eyeSize);
+    if (isPro) {
+      // App mark: crisp 3x3 non-overlapping module grid.
+      const cell = 1.12 * u;
+      const gap = 0.44 * u;
+      double cx(int col) => br.left + 0.06 * u + col * (cell + gap);
+      double cy(int row) => br.top + 0.06 * u + row * (cell + gap);
+      void dot(int col, int row, Color colPaint) =>
+          canvas.drawOval(Rect.fromLTWH(cx(col), cy(row), cell, cell), Paint()..color = colPaint);
+
+      dot(0, 0, _kInk);
+      dot(1, 0, _kInk);
+      dot(2, 0, _kTealInk);
+      dot(0, 1, _kInk);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(cx(1), cy(1) + 0.08 * u, cell * 2 + gap, cell - 0.16 * u),
+          const Radius.circular(cell * 0.45),
+        ),
+        inkPaint,
+      );
+      dot(0, 2, _kInk);
+      dot(1, 2, _kTealInk);
+      dot(2, 2, _kInk);
+    } else {
+      // Web mark: Design C's 3 timing dots + bottom-right QR alignment target (exact favicon match).
+      const dotR = 0.52 * u;
+      for (final d in [
+        Offset(br.left + 0.62 * u, br.top + 0.62 * u),
+        Offset(br.left + 3.55 * u, br.top + 0.62 * u),
+        Offset(br.left + 0.62 * u, br.top + 3.55 * u),
+      ]) {
+        canvas.drawCircle(d, dotR, inkPaint);
+      }
+      final alignRect = Rect.fromLTWH(br.left + 1.52 * u, br.top + 1.52 * u, 2.65 * u, 2.65 * u);
+      final alignInner = alignRect.deflate(0.62 * u);
+      canvas.drawPath(
+        Path.combine(
+          PathOperation.difference,
+          Path()..addRRect(RRect.fromRectAndRadius(alignRect, const Radius.circular(0.62 * u))),
+          Path()..addRRect(RRect.fromRectAndRadius(alignInner, const Radius.circular(0.28 * u))),
+        ),
+        inkPaint,
+      );
+      canvas.drawCircle(alignRect.center, 0.44 * u, Paint()..color = _kTealInk);
+    }
+
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_LogoPainter oldDelegate) => false;
+  bool shouldRepaint(_LogoPainter oldDelegate) => oldDelegate.isPro != isPro;
 }
 
 /// Live scannability meter: WCAG contrast on a ruler with warnings.

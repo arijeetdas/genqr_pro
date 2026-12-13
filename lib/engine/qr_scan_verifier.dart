@@ -61,6 +61,9 @@ abstract final class QrScanVerifier {
     QrDesignConfig config, {
     QrSourceImage? image,
     QrSourceImage? bgImage,
+    QrSourceImage? outlineImage,
+    QrSourceImage? aboveImage,
+    QrSourceImage? beneathImage,
     int probeSize = 384,
   }) async {
     final hasRaw = config.content.hasRawBytes;
@@ -110,6 +113,9 @@ abstract final class QrScanVerifier {
       matrix: matrix,
       image: image,
       bgImage: bgImage,
+      outlineImage: outlineImage,
+      aboveImage: aboveImage,
+      beneathImage: beneathImage,
     );
     final height = renderer.exportHeight(width);
 
@@ -179,6 +185,9 @@ abstract final class QrScanVerifier {
     required QrDesignConfig config,
     QrSourceImage? image,
     QrSourceImage? bgImage,
+    QrSourceImage? outlineImage,
+    QrSourceImage? aboveImage,
+    QrSourceImage? beneathImage,
   }) async {
     final hasFg = image != null && config.imageMode != ImageMode.none;
     final hasBg = bgImage != null && config.backgroundMode == BackgroundMode.image;
@@ -268,7 +277,14 @@ abstract final class QrScanVerifier {
     ];
 
     // Check current config first before mutating anything.
-    final initial = await verify(config, image: image, bgImage: bgImage);
+    final initial = await verify(
+      config,
+      image: image,
+      bgImage: bgImage,
+      outlineImage: outlineImage,
+      aboveImage: aboveImage,
+      beneathImage: beneathImage,
+    );
     if (initial.matched) {
       return ScanOptimizeResult(config: config, verification: initial, changes: const []);
     }
@@ -282,7 +298,14 @@ abstract final class QrScanVerifier {
       if (next == candidate) continue;
       candidate = next;
       changes.add(step.label);
-      latest = await verify(candidate, image: image, bgImage: bgImage);
+      latest = await verify(
+        candidate,
+        image: image,
+        bgImage: bgImage,
+        outlineImage: outlineImage,
+        aboveImage: aboveImage,
+        beneathImage: beneathImage,
+      );
       if (latest.matched) {
         return ScanOptimizeResult(config: candidate, verification: latest, changes: changes);
       }

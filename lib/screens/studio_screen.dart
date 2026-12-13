@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../config/app_brand.dart';
+import '../engine/image_sampler.dart';
 import '../engine/qr_art_painter.dart';
 import '../engine/qr_clone_service.dart';
 import '../engine/qr_exporter.dart';
@@ -36,7 +37,7 @@ class _StudioScreenState extends State<StudioScreen> {
     SketchTab('Shape', Icons.grid_view),
     SketchTab('Color', Icons.palette_outlined),
     SketchTab('Image', Icons.image_outlined),
-    SketchTab('Export', Icons.download_outlined),
+    SketchTab('Frame', Icons.filter_frames_outlined),
   ];
 
   int _tab = 0;
@@ -72,9 +73,12 @@ class _StudioScreenState extends State<StudioScreen> {
     return Column(
       children: [
         _Header(
+          controller: c,
           isPro: isPro,
           onGetPro: () => showProUpgradeDialog(context),
           onReset: _resetAll,
+          onOpenExport: _showExportDialog,
+          exportButtonKey: _exportButtonKey,
           onOpenHistory: _openHistory,
           onOpenBulkQr: _openBulkQr,
           onOpenAbout: () => showAboutGenQrDialog(context),
@@ -154,10 +158,13 @@ class _StudioScreenState extends State<StudioScreen> {
     return Column(
       children: [
         _Header(
+          controller: c,
           isPro: isPro,
           compact: true,
           onGetPro: () => showProUpgradeDialog(context),
           onReset: _resetAll,
+          onOpenExport: _showExportDialog,
+          exportButtonKey: _exportButtonKey,
           onOpenHistory: _openHistory,
           onOpenBulkQr: _openBulkQr,
           onOpenAbout: () => showAboutGenQrDialog(context),
@@ -200,7 +207,7 @@ class _StudioScreenState extends State<StudioScreen> {
       1 => _shapeTab(),
       2 => _colorTab(),
       3 => _imageTab(),
-      _ => _exportTab(),
+      _ => _frameTab(),
     };
     final showBanner = !isPro && !_bannerDismissed;
     return Align(
@@ -374,30 +381,7 @@ class _StudioScreenState extends State<StudioScreen> {
         onLocked: () => _locked(ProFeature.gradients),
         onChanged: (f) => c.update((x) => x.copyWith(eyePupilFill: f)),
       ),
-      SketchCard(
-        title: 'Background',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Opacity(
-              opacity: cfg.transparentBackground ? 0.4 : 1,
-              child: SketchColorSwatches(
-                value: cfg.backgroundColor,
-                onChanged: (v) => c.update((x) => x.copyWith(backgroundColor: v)),
-              ),
-            ),
-            const SizedBox(height: 8),
-            SketchToggle(
-              label: 'Transparent background',
-              subtitle: 'PNG & SVG keep an alpha background',
-              value: cfg.transparentBackground,
-              locked: !isPro,
-              onLockedTap: () => _locked(ProFeature.transparentBackground),
-              onChanged: (v) => c.update((x) => x.copyWith(transparentBackground: v)),
-            ),
-          ],
-        ),
-      ),
+      _backgroundCard(),
       SketchCard(
         title: 'Scannability',
         child: ScannabilityMeter(report: c.scanReport),
@@ -431,6 +415,9 @@ class _StudioScreenState extends State<StudioScreen> {
 
   Future<void> _pickImage() => _pickImageBytes(c.setImageBytes);
   Future<void> _pickBgImage() => _pickImageBytes(c.setBgImageBytes);
+  Future<void> _pickOutlineImage() => _pickImageBytes(c.setOutlineImageBytes);
+  Future<void> _pickAboveImage() => _pickImageBytes(c.setAboveImageBytes);
+  Future<void> _pickBeneathImage() => _pickImageBytes(c.setBeneathImageBytes);
 
   Future<void> _cloneFromQrImage() async {
     if (!isPro) {
@@ -900,7 +887,6 @@ class _StudioScreenState extends State<StudioScreen> {
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
-      _backgroundCard(),
     ];
   }
 
@@ -917,10 +903,8 @@ class _StudioScreenState extends State<StudioScreen> {
             selected: cfg.backgroundMode,
             labelOf: (m) => m.label,
             isLocked: (m) => m.isPro && !isPro,
-            onLockedTap: () => _locked(
-              cfg.backgroundMode == BackgroundMode.image
-                  ? ProFeature.advancedImage
-                  : ProFeature.gradients,
+            onLockedOption: (m) => _locked(
+              m == BackgroundMode.image ? ProFeature.advancedImage : ProFeature.gradients,
             ),
             onSelected: (m) {
               if (m == BackgroundMode.gradient && !cfg.backgroundFill.isGradient) {
@@ -1087,108 +1071,418 @@ class _StudioScreenState extends State<StudioScreen> {
     );
   }
 
-  // ---------------------------------------------------------------- export --
+  // ----------------------------------------------------------------- frame --
 
-  List<Widget> _exportTab() => [_exportActions(showSettings: true)];
+  void _selectFrame(QrFrameStyle f) {
+    c.update((x) {
+      var next = x.copyWith(frameStyle: f);
+      if ((f == QrFrameStyle.polaroid || f == QrFrameStyle.bubble) && !x.outlineEnabled) {
+        final isBubble = f == QrFrameStyle.bubble;
+        final curText = x.outlineBeneath.text.trim();
+        final fill = QrFill.solid(isBubble ? kWhite : kInk);
+        next = next.copyWith(
+          outlineEnabled: true,
+          outlinePlacement: OutlinePlacement.beneath,
+          outlineFillMode: BackgroundMode.color,
+          outlineColor: isBubble ? const ui.Color(0xFFA42616) : kWhite,
+          outlineAbove: x.outlineAbove.copyWith(textFill: fill),
+          outlineBeneath: x.outlineBeneath.copyWith(
+            text: curText.isEmpty ? 'SCAN ME' : curText,
+            bold: true,
+            textFill: fill,
+          ),
+        );
+      }
+      return next;
+    });
+  }
 
-  Widget _exportActions({bool showSettings = false}) {
+  List<Widget> _frameTab() {
     final cfg = c.config;
-    final m = c.matrix;
     final textStyle = Theme.of(context).textTheme.bodySmall!;
-    final cm = cfg.exportSize / 300 * 2.54;
-    return SketchCard(
-      title: 'Export',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _label('Frame'),
-          SketchChoiceChips<QrFrameStyle>(
-            options: QrFrameStyle.values,
-            selected: cfg.frameStyle,
-            labelOf: (f) => f.label,
-            isLocked: (f) => f.isPro && !isPro,
-            onLockedTap: () => _locked(ProFeature.premiumFrames),
-            onSelected: (f) => c.update((x) => x.copyWith(frameStyle: f)),
-          ),
-          const SizedBox(height: 12),
-          _label('Format'),
-          SketchChoiceChips<ExportFormat>(
-            options: ExportFormat.values,
-            selected: cfg.exportFormat,
-            labelOf: (f) => f.label,
-            isLocked: (f) => f.isPro && !isPro,
-            onLockedTap: () => _locked(ProFeature.svgExport),
-            onSelected: (f) => c.update((x) => x.copyWith(exportFormat: f)),
-          ),
-          const SizedBox(height: 12),
-          _label(cfg.exportFormat == ExportFormat.svg ? 'Canvas size' : 'Resolution'),
-          SketchChoiceChips<int>(
-            options: AppBrand.exportSizes,
-            selected: cfg.exportSize,
-            labelOf: (s) => '$s px',
-            isLocked: (s) => !isPro && !AppBrand.isExportSizeAllowed(s),
-            onLockedTap: () => _locked(ProFeature.highResExport),
-            onSelected: (s) => c.update((x) => x.copyWith(exportSize: s)),
-          ),
-          const SizedBox(height: 10),
-          if (cfg.content.type == QrContentType.upi) ...[
-            SketchToggle(
-              label: 'Payment Card / Standee Label',
-              subtitle: 'Print Payee Name, UPI ID & fixed amount beneath the QR',
-              value: cfg.upiStandeeLabel,
-              onChanged: (v) => c.update((x) => x.copyWith(upiStandeeLabel: v)),
+    final supportsBasicFooter =
+        cfg.content.type == QrContentType.upi || cfg.content.type == QrContentType.wifi;
+    final outlineToggleLocked = !isPro && !supportsBasicFooter;
+    final outlineCustomizeLocked = !isPro;
+
+    Widget lockedOverlay(Widget child) => outlineCustomizeLocked
+        ? GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _locked(ProFeature.outlineStudio),
+            child: AbsorbPointer(
+              child: Opacity(opacity: 0.62, child: child),
             ),
-            const SizedBox(height: 8),
-          ],
-          if (cfg.content.type == QrContentType.wifi) ...[
-            SketchToggle(
-              label: 'Show Wi-Fi Name (SSID)',
-              subtitle: 'Print the network name cleanly beneath the QR',
-              value: cfg.wifiLabel,
-              onChanged: (v) => c.update((x) => x.copyWith(wifiLabel: v)),
+          )
+        : child;
+
+    return [
+      SketchCard(
+        title: 'Frame',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _label('Style'),
+            SketchChoiceChips<QrFrameStyle>(
+              options: QrFrameStyle.values,
+              selected: cfg.frameStyle,
+              labelOf: (f) => f.label,
+              isLocked: (f) => f.isPro && !isPro,
+              onLockedTap: () => _locked(ProFeature.premiumFrames),
+              onSelected: _selectFrame,
             ),
-            const SizedBox(height: 8),
-          ],
-          Text(
-            cfg.exportFormat == ExportFormat.svg
-                ? 'Vector · scales to any print size'
-                      '${cfg.frameStyle != QrFrameStyle.card ? ' · ${cfg.frameStyle.label.toLowerCase()}' : ''}'
-                      '${QrArtRenderer.hasFooterCard(cfg) ? ' · card label' : ''}'
-                : '${cfg.exportSize}×${(cfg.exportSize * (1 + QrArtRenderer.extraBottomFraction(cfg))).round()} px · ≈ ${cm.toStringAsFixed(1)} cm at 300 dpi'
-                      '${cfg.frameStyle != QrFrameStyle.card ? ' · ${cfg.frameStyle.label.toLowerCase()}' : ''}'
-                      '${cfg.transparentBackground ? ' · transparent' : ''}',
-            style: textStyle.copyWith(color: SketchColors.inkSoft),
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              KeyedSubtree(
-                key: showSettings ? _exportButtonKey : null,
-                child: SketchButton(
-                  label: kIsWeb ? 'Download ${cfg.exportFormat.label}' : 'Save & share ${cfg.exportFormat.label}',
-                  icon: kIsWeb ? Icons.download : Icons.ios_share,
-                  busy: c.busy,
-                  onPressed: m == null ? null : _export,
-                ),
-              ),
-              SketchButton(
-                label: 'Copy data',
-                icon: Icons.copy,
-                color: Colors.white,
-                onPressed: m == null
-                    ? null
-                    : () async {
-                        await Clipboard.setData(ClipboardData(text: m.data));
-                        if (mounted) showSketchToast(context, 'QR content copied');
-                      },
+            if (cfg.frameStyle == QrFrameStyle.bubble) ...[
+              const SizedBox(height: 12),
+              SketchSlider(
+                label: 'Pointer position',
+                value: cfg.pointerPosition,
+                min: -1.0,
+                max: 1.0,
+                format: _signedPct,
+                locked: !isPro,
+                onLockedTap: () => _locked(ProFeature.premiumFrames),
+                onChanged: (v) => c.update((x) => x.copyWith(pointerPosition: v)),
               ),
             ],
-          ),
-        ],
+            const SizedBox(height: 10),
+            Text(
+              '${cfg.frameStyle.label} frame'
+              '${cfg.outlineEnabled ? ' · outline on (${cfg.outlinePlacement.label.toLowerCase()})' : ''}',
+              style: textStyle.copyWith(color: SketchColors.inkSoft),
+            ),
+          ],
+        ),
+      ),
+      SketchCard(
+        title: 'Outline',
+        trailing: !isPro ? const SketchPadlockBadge(size: 16) : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SketchToggle(
+              label: 'Outline',
+              subtitle: supportsBasicFooter
+                  ? 'Enable outer frame & label area (required for UPI / Wi-Fi label)'
+                  : 'Add colored outer bezel, custom text, gradients & images',
+              value: cfg.outlineEnabled,
+              locked: outlineToggleLocked,
+              onLockedTap: () => _locked(ProFeature.outlineStudio),
+              onChanged: (v) => c.update((x) {
+                var next = x.copyWith(outlineEnabled: v);
+                if (v && !isPro && supportsBasicFooter) {
+                  if (x.content.type == QrContentType.upi) {
+                    next = next.copyWith(upiStandeeLabel: true);
+                  } else if (x.content.type == QrContentType.wifi) {
+                    next = next.copyWith(wifiLabel: true);
+                  }
+                }
+                return next;
+              }),
+            ),
+            if (cfg.outlineEnabled) ...[
+              if (cfg.content.type == QrContentType.upi) ...[
+                const SizedBox(height: 8),
+                SketchToggle(
+                  label: 'Payment Card / Standee Label',
+                  subtitle: 'Print Payee Name, UPI ID & fixed amount beneath the QR',
+                  value: cfg.upiStandeeLabel,
+                  onChanged: (v) => c.update((x) => x.copyWith(upiStandeeLabel: v)),
+                ),
+              ],
+              if (cfg.content.type == QrContentType.wifi) ...[
+                const SizedBox(height: 8),
+                SketchToggle(
+                  label: 'Show Wi-Fi Name (SSID)',
+                  subtitle: 'Print the network name cleanly beneath the QR',
+                  value: cfg.wifiLabel,
+                  onChanged: (v) => c.update((x) => x.copyWith(wifiLabel: v)),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(child: _label('Outline fill')),
+                  if (outlineCustomizeLocked) const SketchPadlockBadge(size: 14),
+                ],
+              ),
+              SketchChoiceChips<BackgroundMode>(
+                options: BackgroundMode.values,
+                selected: cfg.outlineFillMode,
+                labelOf: (m) => m.label,
+                isLocked: (_) => outlineCustomizeLocked,
+                onLockedTap: () => _locked(ProFeature.outlineStudio),
+                onSelected: (m) {
+                  if (m == BackgroundMode.gradient && !cfg.outlineFill.isGradient) {
+                    c.update(
+                      (x) => x.copyWith(
+                        outlineFillMode: m,
+                        outlineFill: QrFill(
+                          kind: FillKind.linear,
+                          colors: [x.outlineColor, const ui.Color(0xFF1F6F8B)],
+                          angle: 45,
+                        ),
+                      ),
+                    );
+                  } else {
+                    c.update((x) => x.copyWith(outlineFillMode: m));
+                  }
+                },
+              ),
+              const SizedBox(height: 10),
+              if (cfg.outlineFillMode == BackgroundMode.color)
+                lockedOverlay(
+                  SketchColorSwatches(
+                    value: cfg.outlineColor,
+                    onChanged: (v) => c.update((x) => x.copyWith(outlineColor: v)),
+                  ),
+                ),
+              if (cfg.outlineFillMode == BackgroundMode.gradient)
+                lockedOverlay(
+                  _FillControls(
+                    fill: cfg.effectiveOutlineFill,
+                    isPro: isPro,
+                    kinds: const [FillKind.linear, FillKind.radial],
+                    onLocked: () => _locked(ProFeature.outlineStudio),
+                    onChanged: (f) => c.update(
+                      (x) => x.copyWith(
+                        outlineFillMode: BackgroundMode.gradient,
+                        outlineFill: f,
+                        outlineColor: f.primary,
+                      ),
+                    ),
+                  ),
+                ),
+              if (cfg.outlineFillMode == BackgroundMode.image)
+                lockedOverlay(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          if (c.outlineImage != null) ...[
+                            Container(
+                              width: 56,
+                              height: 56,
+                              decoration: sketchBox(shadow: const Offset(2, 2), radius: 3),
+                              clipBehavior: Clip.antiAlias,
+                              child: RawImage(image: c.outlineImage!.image, fit: BoxFit.cover),
+                            ),
+                            const SizedBox(width: 12),
+                          ],
+                          Expanded(
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                SketchButton(
+                                  label: c.outlineImage == null ? 'Choose outline image' : 'Replace',
+                                  icon: Icons.wallpaper,
+                                  compact: true,
+                                  busy: c.busy,
+                                  onPressed: _pickOutlineImage,
+                                ),
+                                if (c.outlineImage != null)
+                                  SketchButton(
+                                    label: 'Remove',
+                                    icon: Icons.delete_outline,
+                                    compact: true,
+                                    color: Colors.white,
+                                    onPressed: c.clearOutlineImage,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (c.outlineImage != null) ...[
+                        const SizedBox(height: 10),
+                        SketchSlider(
+                          label: 'Opacity',
+                          value: cfg.outlineImageOpacity,
+                          min: 0.1,
+                          max: 1.0,
+                          format: _pct,
+                          onChanged: (v) => c.update((x) => x.copyWith(outlineImageOpacity: v)),
+                        ),
+                        SketchSlider(
+                          label: 'Zoom',
+                          value: cfg.outlineImageZoom,
+                          min: 0.5,
+                          max: 3.0,
+                          format: (v) => '${v.toStringAsFixed(2)}×',
+                          onChanged: (v) => c.update((x) => x.copyWith(outlineImageZoom: v)),
+                        ),
+                        SketchSlider(
+                          label: 'Position X',
+                          value: cfg.outlineImageOffsetX,
+                          min: -1.0,
+                          max: 1.0,
+                          format: _signedPct,
+                          onChanged: (v) => c.update((x) => x.copyWith(outlineImageOffsetX: v)),
+                        ),
+                        SketchSlider(
+                          label: 'Position Y',
+                          value: cfg.outlineImageOffsetY,
+                          min: -1.0,
+                          max: 1.0,
+                          format: _signedPct,
+                          onChanged: (v) => c.update((x) => x.copyWith(outlineImageOffsetY: v)),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(child: _label('Banner placement')),
+                  if (outlineCustomizeLocked) const SketchPadlockBadge(size: 14),
+                ],
+              ),
+              SketchChoiceChips<OutlinePlacement>(
+                options: OutlinePlacement.values,
+                selected: cfg.outlinePlacement,
+                labelOf: (p) => p.label,
+                isLocked: (_) => outlineCustomizeLocked,
+                onLockedTap: () => _locked(ProFeature.outlineStudio),
+                onSelected: (p) => c.update((x) => x.copyWith(outlinePlacement: p)),
+              ),
+              if (cfg.hasAboveSlot) ...[
+                const SizedBox(height: 14),
+                lockedOverlay(
+                  _OutlineSlotEditor(
+                    key: const ValueKey('outline_above'),
+                    title: 'Above QR Banner',
+                    slot: cfg.outlineAbove,
+                    slotImage: c.aboveImage,
+                    isPro: isPro,
+                    busy: c.busy,
+                    standeeActive: QrArtRenderer.slotHasBasicLabel(cfg, isTop: true),
+                    onPickImage: _pickAboveImage,
+                    onClearImage: c.clearAboveImage,
+                    onLocked: () => _locked(ProFeature.outlineStudio),
+                    onChanged: (s) => c.update((x) => x.copyWith(outlineAbove: s)),
+                  ),
+                ),
+              ],
+              if (cfg.hasBeneathSlot) ...[
+                const SizedBox(height: 14),
+                lockedOverlay(
+                  _OutlineSlotEditor(
+                    key: const ValueKey('outline_beneath'),
+                    title: 'Beneath QR Banner',
+                    slot: cfg.outlineBeneath,
+                    slotImage: c.beneathImage,
+                    isPro: isPro,
+                    busy: c.busy,
+                    standeeActive: QrArtRenderer.slotHasBasicLabel(cfg, isTop: false),
+                    onPickImage: _pickBeneathImage,
+                    onClearImage: c.clearBeneathImage,
+                    onLocked: () => _locked(ProFeature.outlineStudio),
+                    onChanged: (s) => c.update((x) => x.copyWith(outlineBeneath: s)),
+                  ),
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    ];
+  }
+
+  Future<void> _showExportDialog() async {
+    final shouldExport = await showSketchDialog<bool>(
+      context,
+      barrierDismissible: false,
+      (ctx) => ListenableBuilder(
+        listenable: c,
+        builder: (ctx, _) {
+          final cfg = c.config;
+          final m = c.matrix;
+          final theme = Theme.of(ctx).textTheme;
+          final cm = cfg.exportSize / 300 * 2.54;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.download_outlined, size: 22, color: SketchColors.ink),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text('Export QR', style: theme.titleLarge)),
+                  SketchButton(
+                    label: '',
+                    icon: Icons.close,
+                    color: Colors.white,
+                    compact: true,
+                    tooltip: 'Close export dialog',
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              _label('Format'),
+              SketchChoiceChips<ExportFormat>(
+                options: ExportFormat.values,
+                selected: cfg.exportFormat,
+                labelOf: (f) => f.label,
+                isLocked: (f) => f.isPro && !isPro,
+                onLockedTap: () => _locked(ProFeature.svgExport),
+                onSelected: (f) => c.update((x) => x.copyWith(exportFormat: f)),
+              ),
+              const SizedBox(height: 12),
+              _label(cfg.exportFormat == ExportFormat.svg ? 'Canvas size' : 'Resolution'),
+              SketchChoiceChips<int>(
+                options: AppBrand.exportSizes,
+                selected: cfg.exportSize,
+                labelOf: (s) => '$s px',
+                isLocked: (s) => !isPro && !AppBrand.isExportSizeAllowed(s),
+                onLockedTap: () => _locked(ProFeature.highResExport),
+                onSelected: (s) => c.update((x) => x.copyWith(exportSize: s)),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                cfg.exportFormat == ExportFormat.svg
+                    ? 'Vector · scales to any print size'
+                          '${cfg.frameStyle != QrFrameStyle.card ? ' · ${cfg.frameStyle.label.toLowerCase()}' : ''}'
+                          '${QrArtRenderer.hasFooterCard(cfg) ? ' · card label' : ''}'
+                    : '${cfg.exportSize}×${(cfg.exportSize * (1 + QrArtRenderer.extraBottomFraction(cfg))).round()} px · ≈ ${cm.toStringAsFixed(1)} cm at 300 dpi'
+                          '${cfg.frameStyle != QrFrameStyle.card ? ' · ${cfg.frameStyle.label.toLowerCase()}' : ''}'
+                          '${cfg.transparentBackground ? ' · transparent' : ''}',
+                style: theme.bodySmall!.copyWith(color: SketchColors.inkSoft),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  SketchButton(
+                    label: kIsWeb ? 'Download ${cfg.exportFormat.label}' : 'Save & share ${cfg.exportFormat.label}',
+                    icon: kIsWeb ? Icons.download : Icons.ios_share,
+                    color: SketchColors.yellow,
+                    busy: c.busy,
+                    onPressed: m == null ? null : () => Navigator.of(ctx).pop(true),
+                  ),
+                  SketchButton(
+                    label: 'Copy data',
+                    icon: Icons.copy,
+                    color: Colors.white,
+                    onPressed: m == null
+                        ? null
+                        : () async {
+                            await Clipboard.setData(ClipboardData(text: m.data));
+                            if (mounted) showSketchToast(context, 'QR content copied');
+                          },
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
       ),
     );
+    if (shouldExport == true && mounted) {
+      await _export();
+    }
   }
 
   void _resetAll() {
@@ -1232,6 +1526,9 @@ class _StudioScreenState extends State<StudioScreen> {
         matrix: activeMatrix,
         image: c.image,
         bgImage: c.bgImage,
+        outlineImage: c.outlineImage,
+        aboveImage: c.aboveImage,
+        beneathImage: c.beneathImage,
         fileName: fileName,
       );
       if (isPro) {
@@ -1242,6 +1539,9 @@ class _StudioScreenState extends State<StudioScreen> {
           matrix: activeMatrix,
           image: c.image,
           bgImage: c.bgImage,
+          outlineImage: c.outlineImage,
+          aboveImage: c.aboveImage,
+          beneathImage: c.beneathImage,
         );
       }
       ui.Rect? origin;
@@ -1283,6 +1583,9 @@ class _StudioScreenState extends State<StudioScreen> {
               c.config,
               image: c.image,
               bgImage: c.bgImage,
+              outlineImage: c.outlineImage,
+              aboveImage: c.aboveImage,
+              beneathImage: c.beneathImage,
             );
             if (!ctx.mounted) return;
             setModal(() {
@@ -1297,6 +1600,9 @@ class _StudioScreenState extends State<StudioScreen> {
               config: c.config,
               image: c.image,
               bgImage: c.bgImage,
+              outlineImage: c.outlineImage,
+              aboveImage: c.aboveImage,
+              beneathImage: c.beneathImage,
             );
             if (!ctx.mounted) return;
             if (opt.succeeded) {
@@ -1464,68 +1770,12 @@ class _StudioScreenState extends State<StudioScreen> {
     });
   }
 
-  Future<String?> _promptSaveFileName() async {
-    final controller = TextEditingController(text: QrExporter.randomName());
+  Future<String?> _promptSaveFileName() {
     final ext = c.config.exportFormat == ExportFormat.svg ? 'svg' : 'png';
-    final name = await showSketchDialog<String>(context, (ctx) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('Name your export', style: Theme.of(ctx).textTheme.titleLarge),
-          const SizedBox(height: 6),
-          Text(
-            'Choose a custom file name or tap Random ($ext will be added automatically).',
-            style: Theme.of(ctx).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: SketchTextField(
-                  controller: controller,
-                  label: 'File name',
-                  hint: 'GenQR-Mint-1234',
-                  icon: Icons.drive_file_rename_outline,
-                ),
-              ),
-              const SizedBox(width: 8),
-              SketchButton(
-                label: 'Random',
-                icon: Icons.shuffle,
-                compact: true,
-                color: SketchColors.cyan,
-                onPressed: () => controller.text = QrExporter.randomName(),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              SketchButton(
-                label: 'Cancel',
-                color: Colors.white,
-                compact: true,
-                onPressed: () => Navigator.of(ctx).pop(),
-              ),
-              const SizedBox(width: 10),
-              SketchButton(
-                label: 'Save $ext',
-                icon: Icons.check,
-                compact: true,
-                onPressed: () => Navigator.of(ctx).pop(
-                  QrExporter.sanitizeBaseName(controller.text),
-                ),
-              ),
-            ],
-          ),
-        ],
-      );
-    });
-    controller.dispose();
-    return name;
+    return showSketchDialog<String>(
+      context,
+      (ctx) => _ExportFileNameDialog(ext: ext),
+    );
   }
 
   // --------------------------------------------------------------- helpers --
@@ -1547,9 +1797,12 @@ enum _StudioMenuAction { history, bulkQr, about }
 
 class _Header extends StatelessWidget {
   const _Header({
+    required this.controller,
     required this.isPro,
     required this.onGetPro,
     required this.onReset,
+    required this.onOpenExport,
+    required this.exportButtonKey,
     required this.onOpenHistory,
     required this.onOpenBulkQr,
     required this.onOpenAbout,
@@ -1557,10 +1810,13 @@ class _Header extends StatelessWidget {
     this.compact = false,
   });
 
+  final QrStudioController controller;
   final bool isPro;
   final bool compact;
   final VoidCallback onGetPro;
   final VoidCallback onReset;
+  final VoidCallback onOpenExport;
+  final GlobalKey exportButtonKey;
   final VoidCallback onOpenHistory;
   final VoidCallback onOpenBulkQr;
   final VoidCallback onOpenAbout;
@@ -1572,25 +1828,17 @@ class _Header extends StatelessWidget {
     Widget brand = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        GenQrLogoMark(size: compact ? 32 : 40),
+        GenQrLogoMark(size: compact ? 32 : 40, isPro: isPro),
         const SizedBox(width: 12),
         Flexible(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      AppBrand.name,
-                      style: (compact ? theme.titleLarge : theme.headlineSmall),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (isPro) ...[const SizedBox(width: 8), const ProStamp(label: 'STUDIO')],
-                ],
+              Text(
+                AppBrand.name,
+                style: (compact ? theme.titleLarge : theme.headlineSmall),
+                overflow: TextOverflow.ellipsis,
               ),
               if (!compact)
                 Text(AppBrand.tagline, style: theme.bodySmall!.copyWith(color: SketchColors.inkSoft)),
@@ -1630,6 +1878,22 @@ class _Header extends StatelessWidget {
             color: Colors.white,
             tooltip: 'Reset everything',
             onPressed: onReset,
+          ),
+          const SizedBox(width: 8),
+          ListenableBuilder(
+            listenable: controller,
+            builder: (context, _) => KeyedSubtree(
+              key: exportButtonKey,
+              child: SketchButton(
+                label: compact ? '' : 'Export',
+                icon: kIsWeb ? Icons.download : Icons.ios_share,
+                compact: true,
+                color: SketchColors.yellow,
+                busy: controller.busy,
+                tooltip: 'Export & Save QR',
+                onPressed: controller.matrix == null ? null : onOpenExport,
+              ),
+            ),
           ),
           const SizedBox(width: 8),
           _SketchMoreMenu(
@@ -1992,6 +2256,9 @@ class _PreviewCard extends StatelessWidget {
                             matrix: m,
                             image: c.image,
                             bgImage: c.bgImage,
+                            outlineImage: c.outlineImage,
+                            aboveImage: c.aboveImage,
+                            beneathImage: c.beneathImage,
                             message: c.encodeError,
                           ),
                         ),
@@ -2894,4 +3161,330 @@ class _GlyphPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GlyphPainter old) => old.kind != kind || old.module != module || old.eye != eye;
+}
+
+class _OutlineSlotEditor extends StatefulWidget {
+  const _OutlineSlotEditor({
+    super.key,
+    required this.title,
+    required this.slot,
+    required this.slotImage,
+    required this.isPro,
+    required this.busy,
+    required this.standeeActive,
+    required this.onPickImage,
+    required this.onClearImage,
+    required this.onLocked,
+    required this.onChanged,
+  });
+
+  final String title;
+  final QrOutlineSlot slot;
+  final QrSourceImage? slotImage;
+  final bool isPro;
+  final bool busy;
+  final bool standeeActive;
+  final VoidCallback onPickImage;
+  final VoidCallback onClearImage;
+  final VoidCallback onLocked;
+  final ValueChanged<QrOutlineSlot> onChanged;
+
+  @override
+  State<_OutlineSlotEditor> createState() => _OutlineSlotEditorState();
+}
+
+class _OutlineSlotEditorState extends State<_OutlineSlotEditor> {
+  late final TextEditingController _textCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _textCtrl = TextEditingController(text: widget.slot.text);
+  }
+
+  @override
+  void didUpdateWidget(covariant _OutlineSlotEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_textCtrl.text != widget.slot.text) {
+      _textCtrl.value = TextEditingValue(
+        text: widget.slot.text,
+        selection: TextSelection.collapsed(offset: widget.slot.text.length),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _textCtrl.dispose();
+    super.dispose();
+  }
+
+  String _fmtPct(double v) => '${(v * 100).round()}%';
+  String _fmtSigned(double v) {
+    final p = (v * 100).round();
+    return p > 0 ? '+$p%' : '$p%';
+  }
+
+  Widget _stylePill(String label, bool active, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: sketchBox(
+          color: active ? SketchColors.yellow : Colors.white,
+          shadow: active ? const Offset(2, 2) : Offset.zero,
+          radius: 4,
+        ),
+        child: Text(
+          label,
+          style: SketchFonts.monoStyle.copyWith(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final slot = widget.slot;
+    final theme = Theme.of(context).textTheme;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: sketchBox(color: SketchColors.paper, shadow: Offset.zero, radius: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SketchSectionLabel(widget.title, highlight: SketchColors.yellow),
+          const SizedBox(height: 10),
+          if (widget.standeeActive)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                'UPI Standee / Wi-Fi SSID label fills this banner. Customise its colour, alignment, style & position below.',
+                style: theme.bodySmall!.copyWith(color: SketchColors.inkSoft),
+              ),
+            )
+          else
+            SketchTextField(
+              controller: _textCtrl,
+              label: 'Banner text',
+              hint: 'SCAN ME',
+              icon: Icons.text_fields,
+              onChanged: (v) => widget.onChanged(slot.copyWith(text: v)),
+            ),
+          Text('Alignment & style', style: theme.labelMedium),
+          const SizedBox(height: 6),
+          SketchChoiceChips<OutlineAlign>(
+            options: OutlineAlign.values,
+            selected: slot.align,
+            labelOf: (a) => a.label,
+            onSelected: (a) => widget.onChanged(slot.copyWith(align: a)),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _stylePill('Bold', slot.bold, () => widget.onChanged(slot.copyWith(bold: !slot.bold))),
+              _stylePill(
+                'Italic',
+                slot.italic,
+                () => widget.onChanged(slot.copyWith(italic: !slot.italic)),
+              ),
+              _stylePill(
+                'Sketch',
+                slot.sketchStyle,
+                () => widget.onChanged(slot.copyWith(sketchStyle: !slot.sketchStyle)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text('Text colour / gradient', style: theme.labelMedium),
+          const SizedBox(height: 6),
+          _FillControls(
+            fill: slot.textFill,
+            isPro: widget.isPro,
+            onLocked: widget.onLocked,
+            onChanged: (f) => widget.onChanged(slot.copyWith(textFill: f)),
+          ),
+          const SizedBox(height: 8),
+          SketchSlider(
+            label: 'Text size',
+            value: slot.textScale,
+            min: 0.6,
+            max: 1.6,
+            format: _fmtPct,
+            onChanged: (v) => widget.onChanged(slot.copyWith(textScale: v)),
+          ),
+          SketchSlider(
+            label: 'Text position X',
+            value: slot.textOffsetX,
+            min: -1.0,
+            max: 1.0,
+            format: _fmtSigned,
+            onChanged: (v) => widget.onChanged(slot.copyWith(textOffsetX: v)),
+          ),
+          SketchSlider(
+            label: 'Text position Y',
+            value: slot.textOffsetY,
+            min: -1.0,
+            max: 1.0,
+            format: _fmtSigned,
+            onChanged: (v) => widget.onChanged(slot.copyWith(textOffsetY: v)),
+          ),
+          const SizedBox(height: 6),
+          Text('Banner image', style: theme.labelMedium),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              if (widget.slotImage != null) ...[
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: sketchBox(shadow: const Offset(2, 2), radius: 3),
+                  clipBehavior: Clip.antiAlias,
+                  child: RawImage(image: widget.slotImage!.image, fit: BoxFit.cover),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    SketchButton(
+                      label: widget.slotImage == null ? 'Add image' : 'Replace',
+                      icon: Icons.add_photo_alternate_outlined,
+                      compact: true,
+                      busy: widget.busy,
+                      onPressed: widget.onPickImage,
+                    ),
+                    if (widget.slotImage != null)
+                      SketchButton(
+                        label: 'Remove',
+                        icon: Icons.delete_outline,
+                        compact: true,
+                        color: Colors.white,
+                        onPressed: widget.onClearImage,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (widget.slotImage != null) ...[
+            const SizedBox(height: 8),
+            SketchSlider(
+              label: 'Image size',
+              value: slot.imageScale,
+              min: 0.4,
+              max: 1.8,
+              format: _fmtPct,
+              onChanged: (v) => widget.onChanged(slot.copyWith(imageScale: v)),
+            ),
+            SketchSlider(
+              label: 'Image position X',
+              value: slot.imageOffsetX,
+              min: -1.0,
+              max: 1.0,
+              format: _fmtSigned,
+              onChanged: (v) => widget.onChanged(slot.copyWith(imageOffsetX: v)),
+            ),
+            SketchSlider(
+              label: 'Image position Y',
+              value: slot.imageOffsetY,
+              min: -1.0,
+              max: 1.0,
+              format: _fmtSigned,
+              onChanged: (v) => widget.onChanged(slot.copyWith(imageOffsetY: v)),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Manages its own [TextEditingController] lifecycle inside dialog transitions
+/// so closing animations never read a prematurely disposed controller.
+class _ExportFileNameDialog extends StatefulWidget {
+  const _ExportFileNameDialog({required this.ext});
+  final String ext;
+
+  @override
+  State<_ExportFileNameDialog> createState() => _ExportFileNameDialogState();
+}
+
+class _ExportFileNameDialogState extends State<_ExportFileNameDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: QrExporter.randomName(),
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context).textTheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Name your export', style: theme.titleLarge),
+        const SizedBox(height: 6),
+        Text(
+          'Choose a custom file name or tap Random (${widget.ext} will be added automatically).',
+          style: theme.bodySmall,
+        ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: SketchTextField(
+                controller: _controller,
+                label: 'File name',
+                hint: 'GenQR-Mint-1234',
+                icon: Icons.drive_file_rename_outline,
+              ),
+            ),
+            const SizedBox(width: 8),
+            SketchButton(
+              label: 'Random',
+              icon: Icons.shuffle,
+              compact: true,
+              color: SketchColors.cyan,
+              onPressed: () => _controller.text = QrExporter.randomName(),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            SketchButton(
+              label: 'Cancel',
+              color: Colors.white,
+              compact: true,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            const SizedBox(width: 10),
+            SketchButton(
+              label: 'Save ${widget.ext}',
+              icon: Icons.check,
+              compact: true,
+              onPressed: () => Navigator.of(context).pop(
+                QrExporter.sanitizeBaseName(_controller.text),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }

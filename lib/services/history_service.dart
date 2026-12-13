@@ -150,12 +150,18 @@ class HistoryService extends ChangeNotifier {
     required QrMatrix matrix,
     QrSourceImage? image,
     QrSourceImage? bgImage,
+    QrSourceImage? outlineImage,
+    QrSourceImage? aboveImage,
+    QrSourceImage? beneathImage,
   }) =>
       QrExporter.renderPng(
         config: config,
         matrix: matrix,
         image: image,
         bgImage: bgImage,
+        outlineImage: outlineImage,
+        aboveImage: aboveImage,
+        beneathImage: beneathImage,
         size: 180,
       );
 
@@ -167,6 +173,9 @@ class HistoryService extends ChangeNotifier {
     required QrMatrix matrix,
     QrSourceImage? image,
     QrSourceImage? bgImage,
+    QrSourceImage? outlineImage,
+    QrSourceImage? aboveImage,
+    QrSourceImage? beneathImage,
   }) async {
     await ensureLoaded();
     final id = _nextId();
@@ -175,6 +184,9 @@ class HistoryService extends ChangeNotifier {
       matrix: matrix,
       image: image,
       bgImage: bgImage,
+      outlineImage: outlineImage,
+      aboveImage: aboveImage,
+      beneathImage: beneathImage,
     );
     final filePath = await _store.writeBlob('${id}_${file.fileName}', file.bytes);
     final thumbPath = await _store.writeBlob('${id}_thumb.png', thumbBytes);
