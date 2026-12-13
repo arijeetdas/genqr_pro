@@ -1,9 +1,6 @@
 name: Build & Release Mobile Apps
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       create_release:
