@@ -211,7 +211,9 @@ class QrArtRenderer {
     this.bgImage,
     this.outlineImage,
     this.aboveImage,
+    this.aboveImage2,
     this.beneathImage,
+    this.beneathImage2,
   }) {
     _cut = _computeCutout();
   }
@@ -222,7 +224,9 @@ class QrArtRenderer {
   final QrSourceImage? bgImage;
   final QrSourceImage? outlineImage;
   final QrSourceImage? aboveImage;
+  final QrSourceImage? aboveImage2;
   final QrSourceImage? beneathImage;
+  final QrSourceImage? beneathImage2;
 
   late final Uint8List? _cut;
 
@@ -1012,7 +1016,7 @@ class QrArtRenderer {
           canvas,
           rect: aboveBannerRect(cw, ch),
           slot: config.outlineAbove,
-          slotImage: aboveImage,
+          slotImages: [aboveImage, aboveImage2],
           cw: cw,
           isStandeeSlot: slotHasBasicLabel(config, isTop: true),
         );
@@ -1022,7 +1026,7 @@ class QrArtRenderer {
           canvas,
           rect: beneathBannerRect(cw, ch),
           slot: config.outlineBeneath,
-          slotImage: beneathImage,
+          slotImages: [beneathImage, beneathImage2],
           cw: cw,
           isStandeeSlot: slotHasBasicLabel(config, isTop: false),
         );
@@ -1262,40 +1266,48 @@ class QrArtRenderer {
     }
   }
 
-  /// Computes exact target rectangle for an Outline slot's custom badge image.
-  Rect? slotImageRect(QrOutlineSlot slot, Rect slotRect, QrSourceImage? slotImg) {
+  /// Computes exact target rectangle for banner image [imgCfg] inside [slotRect].
+  Rect? slotImageRectFor(
+    QrOutlineBannerImage imgCfg,
+    Rect slotRect,
+    QrSourceImage? slotImg,
+  ) {
     if (slotImg == null) return null;
-    final imgH = (slotRect.height * 0.62 * slot.imageScale).clamp(12.0, slotRect.height * 0.92);
+    final baseH = slotRect.height * 0.62 * imgCfg.scale;
+    final imgH = (baseH * imgCfg.heightScale).clamp(12.0, slotRect.height * 0.96);
     final aspect = slotImg.width / math.max(1, slotImg.height);
-    final imgW = (imgH * aspect).clamp(slotRect.height * 0.28, slotRect.width * 0.42);
-    final cx = slotRect.center.dx + slot.imageOffsetX * (slotRect.width * 0.36);
-    final cy = slotRect.center.dy + slot.imageOffsetY * (slotRect.height * 0.24);
+    final imgW = (baseH * aspect * imgCfg.widthScale).clamp(12.0, slotRect.width * 0.94);
+    final cx = slotRect.center.dx + imgCfg.offsetX * (slotRect.width * 0.36);
+    final cy = slotRect.center.dy + imgCfg.offsetY * (slotRect.height * 0.24);
     return Rect.fromCenter(center: Offset(cx, cy), width: imgW, height: imgH);
   }
+
+  /// Computes exact target rectangle for an Outline slot's primary banner image.
+  Rect? slotImageRect(QrOutlineSlot slot, Rect slotRect, QrSourceImage? slotImg) =>
+      slotImageRectFor(slot.imageConfig(0), slotRect, slotImg);
 
   void _paintOutlineSlot(
     Canvas canvas, {
     required Rect rect,
     required QrOutlineSlot slot,
-    required QrSourceImage? slotImage,
+    required List<QrSourceImage?> slotImages,
     required double cw,
     required bool isStandeeSlot,
   }) {
-    final imgDst = slotImageRect(slot, rect, slotImage);
-    if (slotImage != null && imgDst != null) {
+    for (var i = 0; i < QrOutlineSlot.maxBannerImages; i++) {
+      final slotImg = i < slotImages.length ? slotImages[i] : null;
+      final imgDst = slotImageRectFor(slot.imageConfig(i), rect, slotImg);
+      if (slotImg == null || imgDst == null) continue;
       final r = Radius.circular(imgDst.height * 0.16);
       canvas.save();
       canvas.clipRRect(RRect.fromRectAndRadius(imgDst, r));
-      _drawCroppedImage(
-        canvas,
-        slotImage,
+      canvas.drawImageRect(
+        slotImg.image,
+        Rect.fromLTWH(0, 0, slotImg.width.toDouble(), slotImg.height.toDouble()),
         imgDst,
         Paint()
           ..filterQuality = FilterQuality.high
           ..isAntiAlias = true,
-        zoom: 1.0,
-        offsetX: 0.0,
-        offsetY: 0.0,
       );
       canvas.restore();
     }
@@ -1659,7 +1671,9 @@ class QrArtPainter extends CustomPainter {
     this.bgImage,
     this.outlineImage,
     this.aboveImage,
+    this.aboveImage2,
     this.beneathImage,
+    this.beneathImage2,
     this.message,
   });
 
@@ -1669,7 +1683,9 @@ class QrArtPainter extends CustomPainter {
   final QrSourceImage? bgImage;
   final QrSourceImage? outlineImage;
   final QrSourceImage? aboveImage;
+  final QrSourceImage? aboveImage2;
   final QrSourceImage? beneathImage;
+  final QrSourceImage? beneathImage2;
 
   /// Shown when there is no matrix (empty or invalid content).
   final String? message;
@@ -1692,7 +1708,9 @@ class QrArtPainter extends CustomPainter {
       bgImage: bgImage,
       outlineImage: outlineImage,
       aboveImage: aboveImage,
+      aboveImage2: aboveImage2,
       beneathImage: beneathImage,
+      beneathImage2: beneathImage2,
     );
     final aspect = QrArtRenderer.aspectRatioFor(config);
     final w = math.min(size.width, size.height * aspect);
@@ -1761,6 +1779,8 @@ class QrArtPainter extends CustomPainter {
       old.bgImage != bgImage ||
       old.outlineImage != outlineImage ||
       old.aboveImage != aboveImage ||
+      old.aboveImage2 != aboveImage2 ||
       old.beneathImage != beneathImage ||
+      old.beneathImage2 != beneathImage2 ||
       old.message != message;
 }

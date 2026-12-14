@@ -29,7 +29,9 @@ abstract final class QrExporter {
     QrSourceImage? bgImage,
     QrSourceImage? outlineImage,
     QrSourceImage? aboveImage,
+    QrSourceImage? aboveImage2,
     QrSourceImage? beneathImage,
+    QrSourceImage? beneathImage2,
     required int size,
   }) async {
     final renderer = QrArtRenderer(
@@ -39,7 +41,9 @@ abstract final class QrExporter {
       bgImage: bgImage,
       outlineImage: outlineImage,
       aboveImage: aboveImage,
+      aboveImage2: aboveImage2,
       beneathImage: beneathImage,
+      beneathImage2: beneathImage2,
     );
     final height = renderer.exportHeight(size);
     final recorder = ui.PictureRecorder();
@@ -65,7 +69,9 @@ abstract final class QrExporter {
     QrSourceImage? bgImage,
     QrSourceImage? outlineImage,
     QrSourceImage? aboveImage,
+    QrSourceImage? aboveImage2,
     QrSourceImage? beneathImage,
+    QrSourceImage? beneathImage2,
     required int size,
   }) async {
     final renderer = QrArtRenderer(
@@ -75,7 +81,9 @@ abstract final class QrExporter {
       bgImage: bgImage,
       outlineImage: outlineImage,
       aboveImage: aboveImage,
+      aboveImage2: aboveImage2,
       beneathImage: beneathImage,
+      beneathImage2: beneathImage2,
     );
     final s = size.toDouble();
     final totalH = renderer.exportHeight(size);
@@ -295,12 +303,14 @@ abstract final class QrExporter {
         required String idPrefix,
         required ui.Rect rect,
         required QrOutlineSlot slot,
-        required QrSourceImage? slotImg,
+        required List<QrSourceImage?> slotImgs,
         required bool isStandee,
       }) async {
-        final imgDst = renderer.slotImageRect(slot, rect, slotImg);
-        if (slotImg != null && imgDst != null) {
-          final imgClipId = '${idPrefix}ImgClip';
+        for (var i = 0; i < QrOutlineSlot.maxBannerImages; i++) {
+          final slotImg = i < slotImgs.length ? slotImgs[i] : null;
+          final imgDst = renderer.slotImageRectFor(slot.imageConfig(i), rect, slotImg);
+          if (slotImg == null || imgDst == null) continue;
+          final imgClipId = '${idPrefix}Img${i}Clip';
           final r = imgDst.height * 0.16;
           defs.write(
             '<clipPath id="$imgClipId"><rect x="${n(imgDst.left)}" y="${n(imgDst.top)}" '
@@ -309,7 +319,7 @@ abstract final class QrExporter {
           final png = base64Encode(await slotImg.pngBytes());
           body.write(
             '<g clip-path="url(#$imgClipId)"><image x="${n(imgDst.left)}" y="${n(imgDst.top)}" '
-            'width="${n(imgDst.width)}" height="${n(imgDst.height)}" preserveAspectRatio="xMidYMid slice" '
+            'width="${n(imgDst.width)}" height="${n(imgDst.height)}" preserveAspectRatio="none" '
             'href="data:image/png;base64,$png"/></g>',
           );
         }
@@ -488,7 +498,7 @@ abstract final class QrExporter {
           idPrefix: 'above',
           rect: renderer.aboveBannerRect(cw, ch),
           slot: config.outlineAbove,
-          slotImg: aboveImage,
+          slotImgs: [aboveImage, aboveImage2],
           isStandee: QrArtRenderer.slotHasBasicLabel(config, isTop: true),
         );
       }
@@ -497,7 +507,7 @@ abstract final class QrExporter {
           idPrefix: 'beneath',
           rect: renderer.beneathBannerRect(cw, ch),
           slot: config.outlineBeneath,
-          slotImg: beneathImage,
+          slotImgs: [beneathImage, beneathImage2],
           isStandee: QrArtRenderer.slotHasBasicLabel(config, isTop: false),
         );
       }
@@ -668,7 +678,9 @@ abstract final class QrExporter {
     QrSourceImage? bgImage,
     QrSourceImage? outlineImage,
     QrSourceImage? aboveImage,
+    QrSourceImage? aboveImage2,
     QrSourceImage? beneathImage,
+    QrSourceImage? beneathImage2,
     String? fileName,
   }) async {
     final stamp = DateTime.now();
@@ -686,7 +698,9 @@ abstract final class QrExporter {
           bgImage: bgImage,
           outlineImage: outlineImage,
           aboveImage: aboveImage,
+          aboveImage2: aboveImage2,
           beneathImage: beneathImage,
+          beneathImage2: beneathImage2,
           size: config.exportSize,
         );
         final outName = hasCustom ? '$base.png' : '${base}_${config.exportSize}.png';
@@ -699,7 +713,9 @@ abstract final class QrExporter {
           bgImage: bgImage,
           outlineImage: outlineImage,
           aboveImage: aboveImage,
+          aboveImage2: aboveImage2,
           beneathImage: beneathImage,
+          beneathImage2: beneathImage2,
           size: config.exportSize,
         );
         return QrExportFile(

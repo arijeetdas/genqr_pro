@@ -7,6 +7,7 @@ import 'package:genqr_pro/engine/qr_matrix_service.dart';
 import 'package:genqr_pro/main.dart';
 import 'package:genqr_pro/models/qr_design_config.dart';
 import 'package:genqr_pro/screens/history_screen.dart';
+import 'package:genqr_pro/screens/studio_screen.dart';
 import 'package:genqr_pro/services/history_service.dart';
 import 'package:genqr_pro/widgets/sketch_widgets.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +18,7 @@ void main() {
   tearDown(() {
     AppBrand.debugOverridePro = null;
     AppBrand.debugOnOpenUrl = null;
+    StudioScreen.debugPickImageBytes = null;
   });
 
   Future<QrStudioController> pumpStudio(
@@ -383,6 +385,207 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.descendant(of: beneathEditor, matching: find.text('Banner text')), findsNothing);
     expect(find.descendant(of: beneathEditor, matching: find.text('Alignment & style')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Outline image import opens Sketch crop popup (Cancel vs Use) and exposes banner width/height sliders', (
+    tester,
+  ) async {
+    final c = await pumpStudio(tester, pro: true, size: const Size(1280, 900));
+    StudioScreen.debugPickImageBytes = () => syntheticPhoto(size: 160);
+
+    await tester.tap(find.text('Frame'));
+    await tester.pumpAndSettle();
+
+    final tabScroll = find.byType(Scrollable).last;
+    await tester.tap(find.text('Outline'));
+    await tester.pumpAndSettle();
+
+    // 1. Tap Add image inside Beneath QR Banner -> opens Sketch Crop dialog -> Cancel aborts import.
+    final beneathEditor = find.byKey(const ValueKey('outline_beneath'));
+    final addImgBtn = find.descendant(of: beneathEditor, matching: find.text('Add image'));
+    await tester.scrollUntilVisible(addImgBtn, 250, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    await tester.tap(addImgBtn);
+    await tester.pump();
+    for (var i = 0; i < 30 && find.byKey(const ValueKey('sketch_crop_canvas')).evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('Crop beneath banner image'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sketch_crop_canvas')), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(c.beneathImage, isNull);
+
+    // 2. Import again -> pick 3:1 crop preset -> tap Use -> verify banner image + width/height sliders appear.
+    await tester.tap(addImgBtn);
+    await tester.pump();
+    for (var i = 0; i < 30 && find.byKey(const ValueKey('sketch_crop_canvas')).evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('3:1'));
+    await tester.pump();
+    await tester.tap(find.text('Use'));
+    for (var i = 0; i < 30 && c.beneathImage == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(c.beneathImage, isNotNull);
+    expect(c.beneathImage!.width, greaterThan(c.beneathImage!.height));
+
+    final widthSlider = find.descendant(of: beneathEditor, matching: find.text('Image width'));
+    final heightSlider = find.descendant(of: beneathEditor, matching: find.text('Image height'));
+    await tester.scrollUntilVisible(heightSlider, 200, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    expect(widthSlider, findsOneWidget);
+    expect(heightSlider, findsOneWidget);
+
+    // Drag the custom SketchSlider track for 'Image width' to change imageWidthScale.
+    final widthControl = find.descendant(
+      of: find.ancestor(of: widthSlider, matching: find.byType(SketchSlider)),
+      matching: find.byType(GestureDetector),
+    ).first;
+    await tester.drag(widthControl, const Offset(80, 0));
+    await tester.pump();
+    expect(c.config.outlineBeneath.imageWidthScale, isNot(1.0));
+
+    // 3. Outline fill Image button also triggers the Sketch Crop dialog.
+    await tester.scrollUntilVisible(find.text('Outline fill'), -250, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    final outlineCard = find.ancestor(
+      of: find.text('Outline fill'),
+      matching: find.byType(SketchCard),
+    );
+    final outlineImgChip = find.descendant(of: outlineCard, matching: find.text('Image')).first;
+    await tester.tap(outlineImgChip);
+    await tester.pumpAndSettle();
+    final chooseOutline = find.text('Choose outline image');
+    await tester.scrollUntilVisible(chooseOutline, 150, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    await tester.tap(chooseOutline);
+    await tester.pump();
+    for (var i = 0; i < 30 && find.byKey(const ValueKey('sketch_crop_canvas')).evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('Crop outline image'), findsOneWidget);
+    await tester.tap(find.text('Use'));
+    for (var i = 0; i < 30 && !c.hasOutlineImage; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(c.hasOutlineImage, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Above & Beneath banners each support up to 2 images with separate controls and max-2 cap', (
+    tester,
+  ) async {
+    final c = await pumpStudio(tester, pro: true, size: const Size(1280, 900));
+    StudioScreen.debugPickImageBytes = () => syntheticPhoto(size: 140);
+
+    await tester.tap(find.text('Frame'));
+    await tester.pumpAndSettle();
+
+    final tabScroll = find.byType(Scrollable).last;
+    await tester.tap(find.text('Outline'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Both'));
+    await tester.pumpAndSettle();
+
+    Future<void> pickCropAndConfirm(Finder editor, String btnLabel, String expectedCropTitle) async {
+      final btn = find.descendant(of: editor, matching: find.text(btnLabel));
+      await tester.scrollUntilVisible(btn, 250, scrollable: tabScroll);
+      await tester.pumpAndSettle();
+      await tester.tap(btn);
+      await tester.pump();
+      for (var i = 0; i < 30 && find.byKey(const ValueKey('sketch_crop_canvas')).evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(find.text(expectedCropTitle), findsOneWidget);
+      await tester.tap(find.text('Use'));
+      await tester.pump();
+    }
+
+    final beneathEditor = find.byKey(const ValueKey('outline_beneath'));
+    expect(find.descendant(of: beneathEditor, matching: find.text('Banner images (0/2)')), findsOneWidget);
+
+    await pickCropAndConfirm(beneathEditor, 'Add image', 'Crop beneath banner image');
+    for (var i = 0; i < 30 && c.beneathImage == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: beneathEditor, matching: find.text('Banner images (1/2)')), findsOneWidget);
+    final img1Title = find.descendant(of: beneathEditor, matching: find.text('Image 1'));
+    expect(img1Title, findsOneWidget);
+    final firstReplace = find.descendant(of: beneathEditor, matching: find.text('Replace')).first;
+    expect(tester.getTopLeft(img1Title).dy, lessThan(tester.getTopLeft(firstReplace).dy));
+
+    await pickCropAndConfirm(beneathEditor, 'Add image 2', 'Crop beneath banner image 2');
+    for (var i = 0; i < 30 && c.beneathImage2 == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: beneathEditor, matching: find.text('Banner images (2/2)')), findsOneWidget);
+    expect(find.descendant(of: beneathEditor, matching: find.text('Image 2')), findsOneWidget);
+    // Max-2 reached: Add button is gone.
+    expect(find.descendant(of: beneathEditor, matching: find.text('Add image')), findsNothing);
+    expect(find.descendant(of: beneathEditor, matching: find.text('Add image 2')), findsNothing);
+
+    // Adjust Image 2 width slider independently without changing Image 1 width.
+    final img2WidthLabel = find.descendant(of: beneathEditor, matching: find.text('Image width')).at(1);
+    await tester.scrollUntilVisible(img2WidthLabel, 220, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    final img2WidthControl = find.descendant(
+      of: find.ancestor(of: img2WidthLabel, matching: find.byType(SketchSlider)),
+      matching: find.byType(GestureDetector),
+    ).first;
+    await tester.drag(img2WidthControl, const Offset(80, 0));
+    await tester.pump();
+    expect(c.config.outlineBeneath.image2WidthScale, isNot(1.0));
+    expect(c.config.outlineBeneath.imageWidthScale, 1.0);
+
+    // Remove Image 1 -> Image 2 stays intact and count returns to (1/2).
+    final removeBtn1 = find.descendant(of: beneathEditor, matching: find.text('Remove')).first;
+    await tester.scrollUntilVisible(removeBtn1, -220, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    await tester.tap(removeBtn1);
+    await tester.pumpAndSettle();
+    expect(c.beneathImage, isNull);
+    expect(c.beneathImage2, isNotNull);
+    expect(find.descendant(of: beneathEditor, matching: find.text('Banner images (1/2)')), findsOneWidget);
+
+    // Verify Above QR Banner also supports adding up to 2 images independently.
+    final aboveEditor = find.byKey(const ValueKey('outline_above'));
+    await tester.scrollUntilVisible(aboveEditor, -300, scrollable: tabScroll);
+    await tester.pumpAndSettle();
+    await pickCropAndConfirm(aboveEditor, 'Add image', 'Crop above banner image');
+    for (var i = 0; i < 30 && c.aboveImage == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    await pickCropAndConfirm(aboveEditor, 'Add image 2', 'Crop above banner image 2');
+    for (var i = 0; i < 30 && c.aboveImage2 == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(c.aboveImage, isNotNull);
+    expect(c.aboveImage2, isNotNull);
+    expect(find.descendant(of: aboveEditor, matching: find.text('Banner images (2/2)')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

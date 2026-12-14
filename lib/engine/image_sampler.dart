@@ -189,6 +189,41 @@ class QrSourceImage {
     return _png = data.buffer.asUint8List();
   }
 
+  /// Renders the normalized crop region [normalizedCrop] (`0..1` along width &
+  /// height) into a crisp PNG byte buffer while preserving transparency.
+  Future<Uint8List> cropToPngBytes(ui.Rect normalizedCrop) async {
+    final normL = normalizedCrop.left.clamp(0.0, 0.98);
+    final normT = normalizedCrop.top.clamp(0.0, 0.98);
+    final normW = normalizedCrop.width.clamp(0.02, 1.0 - normL);
+    final normH = normalizedCrop.height.clamp(0.02, 1.0 - normT);
+
+    final srcL = (normL * width).floorToDouble().clamp(0.0, math.max(0, width - 1).toDouble());
+    final srcT = (normT * height).floorToDouble().clamp(0.0, math.max(0, height - 1).toDouble());
+    final outW = math.max(1, (normW * width).round().clamp(1, width - srcL.round()));
+    final outH = math.max(1, (normH * height).round().clamp(1, height - srcT.round()));
+
+    final srcRect = ui.Rect.fromLTWH(srcL, srcT, outW.toDouble(), outH.toDouble());
+    final dstRect = ui.Rect.fromLTWH(0, 0, outW.toDouble(), outH.toDouble());
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder, dstRect);
+    canvas.drawImageRect(
+      image,
+      srcRect,
+      dstRect,
+      ui.Paint()
+        ..filterQuality = ui.FilterQuality.high
+        ..isAntiAlias = true,
+    );
+    final picture = recorder.endRecording();
+    final cropped = await picture.toImage(outW, outH);
+    picture.dispose();
+    final data = await cropped.toByteData(format: ui.ImageByteFormat.png);
+    cropped.dispose();
+    if (data == null) throw StateError('Could not encode cropped image as PNG.');
+    return data.buffer.asUint8List();
+  }
+
   void dispose() => image.dispose();
 }
 

@@ -27,6 +27,9 @@ class StudioScreen extends StatefulWidget {
   final QrStudioController controller;
   final VoidCallback? onBackToLanding;
 
+  /// Optional test hook overriding native gallery image selection.
+  static Future<Uint8List?> Function()? debugPickImageBytes;
+
   @override
   State<StudioScreen> createState() => _StudioScreenState();
 }
@@ -394,16 +397,29 @@ class _StudioScreenState extends State<StudioScreen> {
   Future<void> _pickImageBytes(
     Future<void> Function(Uint8List bytes) onBytes, {
     bool fullResolution = false,
+    String? cropTitle,
   }) async {
     try {
-      final file = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        maxWidth: fullResolution ? null : 2048,
-        maxHeight: fullResolution ? null : 2048,
-        imageQuality: fullResolution ? null : 92,
-      );
-      if (file == null) return;
-      final bytes = await file.readAsBytes();
+      Uint8List? bytes;
+      final testHook = StudioScreen.debugPickImageBytes;
+      if (testHook != null) {
+        bytes = await testHook();
+      } else {
+        final file = await ImagePicker().pickImage(
+          source: ImageSource.gallery,
+          maxWidth: fullResolution ? null : 2048,
+          maxHeight: fullResolution ? null : 2048,
+          imageQuality: fullResolution ? null : 92,
+        );
+        if (file == null) return;
+        bytes = await file.readAsBytes();
+      }
+      if (bytes == null || !mounted) return;
+      if (cropTitle != null) {
+        final cropped = await showSketchCropDialog(context, bytes, title: cropTitle);
+        if (cropped == null || !mounted) return;
+        bytes = cropped;
+      }
       c.setBusy(true);
       await onBytes(bytes);
     } catch (e) {
@@ -415,9 +431,18 @@ class _StudioScreenState extends State<StudioScreen> {
 
   Future<void> _pickImage() => _pickImageBytes(c.setImageBytes);
   Future<void> _pickBgImage() => _pickImageBytes(c.setBgImageBytes);
-  Future<void> _pickOutlineImage() => _pickImageBytes(c.setOutlineImageBytes);
-  Future<void> _pickAboveImage() => _pickImageBytes(c.setAboveImageBytes);
-  Future<void> _pickBeneathImage() => _pickImageBytes(c.setBeneathImageBytes);
+  Future<void> _pickOutlineImage() => _pickImageBytes(
+        c.setOutlineImageBytes,
+        cropTitle: 'Crop outline image',
+      );
+  Future<void> _pickAboveImage(int index) => _pickImageBytes(
+        (bytes) => c.setAboveSlotImageBytes(index, bytes),
+        cropTitle: index == 0 ? 'Crop above banner image' : 'Crop above banner image ${index + 1}',
+      );
+  Future<void> _pickBeneathImage(int index) => _pickImageBytes(
+        (bytes) => c.setBeneathSlotImageBytes(index, bytes),
+        cropTitle: index == 0 ? 'Crop beneath banner image' : 'Crop beneath banner image ${index + 1}',
+      );
 
   Future<void> _cloneFromQrImage() async {
     if (!isPro) {
@@ -1353,12 +1378,12 @@ class _StudioScreenState extends State<StudioScreen> {
                     key: const ValueKey('outline_above'),
                     title: 'Above QR Banner',
                     slot: cfg.outlineAbove,
-                    slotImage: c.aboveImage,
+                    slotImages: c.aboveImages,
                     isPro: isPro,
                     busy: c.busy,
                     standeeActive: QrArtRenderer.slotHasBasicLabel(cfg, isTop: true),
                     onPickImage: _pickAboveImage,
-                    onClearImage: c.clearAboveImage,
+                    onClearImage: c.clearAboveSlotImage,
                     onLocked: () => _locked(ProFeature.outlineStudio),
                     onChanged: (s) => c.update((x) => x.copyWith(outlineAbove: s)),
                   ),
@@ -1371,12 +1396,12 @@ class _StudioScreenState extends State<StudioScreen> {
                     key: const ValueKey('outline_beneath'),
                     title: 'Beneath QR Banner',
                     slot: cfg.outlineBeneath,
-                    slotImage: c.beneathImage,
+                    slotImages: c.beneathImages,
                     isPro: isPro,
                     busy: c.busy,
                     standeeActive: QrArtRenderer.slotHasBasicLabel(cfg, isTop: false),
                     onPickImage: _pickBeneathImage,
-                    onClearImage: c.clearBeneathImage,
+                    onClearImage: c.clearBeneathSlotImage,
                     onLocked: () => _locked(ProFeature.outlineStudio),
                     onChanged: (s) => c.update((x) => x.copyWith(outlineBeneath: s)),
                   ),
@@ -1528,7 +1553,9 @@ class _StudioScreenState extends State<StudioScreen> {
         bgImage: c.bgImage,
         outlineImage: c.outlineImage,
         aboveImage: c.aboveImage,
+        aboveImage2: c.aboveImage2,
         beneathImage: c.beneathImage,
+        beneathImage2: c.beneathImage2,
         fileName: fileName,
       );
       if (isPro) {
@@ -1541,7 +1568,9 @@ class _StudioScreenState extends State<StudioScreen> {
           bgImage: c.bgImage,
           outlineImage: c.outlineImage,
           aboveImage: c.aboveImage,
+          aboveImage2: c.aboveImage2,
           beneathImage: c.beneathImage,
+          beneathImage2: c.beneathImage2,
         );
       }
       ui.Rect? origin;
@@ -1585,7 +1614,9 @@ class _StudioScreenState extends State<StudioScreen> {
               bgImage: c.bgImage,
               outlineImage: c.outlineImage,
               aboveImage: c.aboveImage,
+              aboveImage2: c.aboveImage2,
               beneathImage: c.beneathImage,
+              beneathImage2: c.beneathImage2,
             );
             if (!ctx.mounted) return;
             setModal(() {
@@ -1602,7 +1633,9 @@ class _StudioScreenState extends State<StudioScreen> {
               bgImage: c.bgImage,
               outlineImage: c.outlineImage,
               aboveImage: c.aboveImage,
+              aboveImage2: c.aboveImage2,
               beneathImage: c.beneathImage,
+              beneathImage2: c.beneathImage2,
             );
             if (!ctx.mounted) return;
             if (opt.succeeded) {
@@ -2258,7 +2291,9 @@ class _PreviewCard extends StatelessWidget {
                             bgImage: c.bgImage,
                             outlineImage: c.outlineImage,
                             aboveImage: c.aboveImage,
+                            aboveImage2: c.aboveImage2,
                             beneathImage: c.beneathImage,
+                            beneathImage2: c.beneathImage2,
                             message: c.encodeError,
                           ),
                         ),
@@ -3168,7 +3203,7 @@ class _OutlineSlotEditor extends StatefulWidget {
     super.key,
     required this.title,
     required this.slot,
-    required this.slotImage,
+    required this.slotImages,
     required this.isPro,
     required this.busy,
     required this.standeeActive,
@@ -3180,12 +3215,12 @@ class _OutlineSlotEditor extends StatefulWidget {
 
   final String title;
   final QrOutlineSlot slot;
-  final QrSourceImage? slotImage;
+  final List<QrSourceImage?> slotImages;
   final bool isPro;
   final bool busy;
   final bool standeeActive;
-  final VoidCallback onPickImage;
-  final VoidCallback onClearImage;
+  final ValueChanged<int> onPickImage;
+  final ValueChanged<int> onClearImage;
   final VoidCallback onLocked;
   final ValueChanged<QrOutlineSlot> onChanged;
 
@@ -3335,72 +3370,138 @@ class _OutlineSlotEditorState extends State<_OutlineSlotEditor> {
             onChanged: (v) => widget.onChanged(slot.copyWith(textOffsetY: v)),
           ),
           const SizedBox(height: 6),
-          Text('Banner image', style: theme.labelMedium),
-          const SizedBox(height: 6),
+          ..._buildBannerImagesSection(context, slot, theme),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _buildBannerImagesSection(
+    BuildContext context,
+    QrOutlineSlot slot,
+    TextTheme theme,
+  ) {
+    final images = widget.slotImages;
+    final count = images.where((e) => e != null).length;
+    final nextEmpty = images.indexWhere((e) => e == null);
+
+    return [
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Banner images ($count/${QrOutlineSlot.maxBannerImages})',
+              style: theme.labelMedium,
+            ),
+          ),
+          if (nextEmpty != -1)
+            SketchButton(
+              label: count == 0 ? 'Add image' : 'Add image 2',
+              icon: Icons.add_photo_alternate_outlined,
+              compact: true,
+              busy: widget.busy,
+              onPressed: () => widget.onPickImage(nextEmpty),
+            ),
+        ],
+      ),
+      for (var i = 0; i < QrOutlineSlot.maxBannerImages; i++)
+        if (i < images.length && images[i] != null) ...[
+          const SizedBox(height: 10),
+          _buildBannerImageCard(slot, i, images[i]!, theme),
+        ],
+    ];
+  }
+
+  Widget _buildBannerImageCard(
+    QrOutlineSlot slot,
+    int index,
+    QrSourceImage img,
+    TextTheme theme,
+  ) {
+    final cfg = slot.imageConfig(index);
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: sketchBox(shadow: const Offset(2, 2), color: Colors.white, radius: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Image ${index + 1}', style: theme.labelMedium),
+          const SizedBox(height: 8),
           Row(
             children: [
-              if (widget.slotImage != null) ...[
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: sketchBox(shadow: const Offset(2, 2), radius: 3),
-                  clipBehavior: Clip.antiAlias,
-                  child: RawImage(image: widget.slotImage!.image, fit: BoxFit.cover),
-                ),
-                const SizedBox(width: 10),
-              ],
+              Container(
+                width: 40,
+                height: 40,
+                decoration: sketchBox(shadow: const Offset(2, 2), radius: 3),
+                clipBehavior: Clip.antiAlias,
+                child: RawImage(image: img.image, fit: BoxFit.cover),
+              ),
+              const SizedBox(width: 10),
               Expanded(
                 child: Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
                     SketchButton(
-                      label: widget.slotImage == null ? 'Add image' : 'Replace',
-                      icon: Icons.add_photo_alternate_outlined,
+                      label: 'Replace',
+                      icon: Icons.swap_horiz_rounded,
                       compact: true,
                       busy: widget.busy,
-                      onPressed: widget.onPickImage,
+                      onPressed: () => widget.onPickImage(index),
                     ),
-                    if (widget.slotImage != null)
-                      SketchButton(
-                        label: 'Remove',
-                        icon: Icons.delete_outline,
-                        compact: true,
-                        color: Colors.white,
-                        onPressed: widget.onClearImage,
-                      ),
+                    SketchButton(
+                      label: 'Remove',
+                      icon: Icons.delete_outline,
+                      compact: true,
+                      color: Colors.white,
+                      onPressed: () => widget.onClearImage(index),
+                    ),
                   ],
                 ),
               ),
             ],
           ),
-          if (widget.slotImage != null) ...[
-            const SizedBox(height: 8),
-            SketchSlider(
-              label: 'Image size',
-              value: slot.imageScale,
-              min: 0.4,
-              max: 1.8,
-              format: _fmtPct,
-              onChanged: (v) => widget.onChanged(slot.copyWith(imageScale: v)),
-            ),
-            SketchSlider(
-              label: 'Image position X',
-              value: slot.imageOffsetX,
-              min: -1.0,
-              max: 1.0,
-              format: _fmtSigned,
-              onChanged: (v) => widget.onChanged(slot.copyWith(imageOffsetX: v)),
-            ),
-            SketchSlider(
-              label: 'Image position Y',
-              value: slot.imageOffsetY,
-              min: -1.0,
-              max: 1.0,
-              format: _fmtSigned,
-              onChanged: (v) => widget.onChanged(slot.copyWith(imageOffsetY: v)),
-            ),
-          ],
+          const SizedBox(height: 8),
+          SketchSlider(
+            label: 'Image size',
+            value: cfg.scale,
+            min: 0.4,
+            max: 1.8,
+            format: _fmtPct,
+            onChanged: (v) => widget.onChanged(slot.withImageConfig(index, cfg.copyWith(scale: v))),
+          ),
+          SketchSlider(
+            label: 'Image width',
+            value: cfg.widthScale,
+            min: 0.3,
+            max: 2.5,
+            format: _fmtPct,
+            onChanged: (v) => widget.onChanged(slot.withImageConfig(index, cfg.copyWith(widthScale: v))),
+          ),
+          SketchSlider(
+            label: 'Image height',
+            value: cfg.heightScale,
+            min: 0.3,
+            max: 1.6,
+            format: _fmtPct,
+            onChanged: (v) => widget.onChanged(slot.withImageConfig(index, cfg.copyWith(heightScale: v))),
+          ),
+          SketchSlider(
+            label: 'Image position X',
+            value: cfg.offsetX,
+            min: -1.0,
+            max: 1.0,
+            format: _fmtSigned,
+            onChanged: (v) => widget.onChanged(slot.withImageConfig(index, cfg.copyWith(offsetX: v))),
+          ),
+          SketchSlider(
+            label: 'Image position Y',
+            value: cfg.offsetY,
+            min: -1.0,
+            max: 1.0,
+            format: _fmtSigned,
+            onChanged: (v) => widget.onChanged(slot.withImageConfig(index, cfg.copyWith(offsetY: v))),
+          ),
         ],
       ),
     );

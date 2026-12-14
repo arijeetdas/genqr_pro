@@ -624,6 +624,135 @@ void main() {
       botLogo.dispose();
     });
 
+    test('QrSourceImage.cropToPngBytes crops normalized sub-regions cleanly', () async {
+      final src = await QrSourceImage.decode(await syntheticPhoto(size: 200));
+      final croppedPng = await src.cropToPngBytes(const ui.Rect.fromLTWH(0.25, 0.10, 0.50, 0.40));
+      final croppedImg = await QrSourceImage.decode(croppedPng);
+      expect(croppedImg.width, 100);
+      expect(croppedImg.height, 80);
+      src.dispose();
+      croppedImg.dispose();
+    });
+
+    test('QrOutlineSlot imageWidthScale & imageHeightScale serialize and scale banner slot rect independently', () async {
+      const slot = QrOutlineSlot(
+        text: 'LOGO',
+        imageScale: 1.0,
+        imageWidthScale: 1.8,
+        imageHeightScale: 0.7,
+      );
+      final roundTrip = QrOutlineSlot.fromJson(slot.toJson());
+      expect(roundTrip, slot);
+      expect(roundTrip.imageWidthScale, 1.8);
+      expect(roundTrip.imageHeightScale, 0.7);
+
+      final img = await QrSourceImage.decode(await syntheticPhoto(size: 120));
+      final wideCfg = const QrDesignConfig(
+        outlineEnabled: true,
+        outlinePlacement: OutlinePlacement.beneath,
+        outlineBeneath: slot,
+      );
+      const narrowCfg = QrDesignConfig(
+        outlineEnabled: true,
+        outlinePlacement: OutlinePlacement.beneath,
+        outlineBeneath: QrOutlineSlot(text: 'LOGO', imageWidthScale: 0.5, imageHeightScale: 1.3),
+      );
+      final m = QrMatrixService.encode(data, QrEcc.medium);
+      final wideRenderer = QrArtRenderer(config: wideCfg, matrix: m, beneathImage: img);
+      final narrowRenderer = QrArtRenderer(config: narrowCfg, matrix: m, beneathImage: img);
+      const bannerRect = ui.Rect.fromLTWH(20, 420, 560, 100);
+      final wideBox = wideRenderer.slotImageRect(wideCfg.outlineBeneath, bannerRect, img)!;
+      final narrowBox = narrowRenderer.slotImageRect(narrowCfg.outlineBeneath, bannerRect, img)!;
+      expect(wideBox.width, greaterThan(narrowBox.width));
+      expect(narrowBox.height, greaterThan(wideBox.height));
+
+      final png = await QrExporter.renderPng(config: wideCfg, matrix: m, beneathImage: img, size: 600);
+      expect(await decodeQrPng(png), data);
+      img.dispose();
+    });
+
+    test('Each outline banner supports 2 images with independent transforms in PNG, SVG, & ZXing scan', () async {
+      const topSlot = QrOutlineSlot(
+        text: 'HEADER',
+        imageScale: 0.9,
+        imageWidthScale: 1.4,
+        imageHeightScale: 0.8,
+        imageOffsetX: -0.75,
+        imageOffsetY: -0.2,
+        image2Scale: 1.2,
+        image2WidthScale: 0.7,
+        image2HeightScale: 1.3,
+        image2OffsetX: 0.75,
+        image2OffsetY: 0.2,
+      );
+      const botSlot = QrOutlineSlot(
+        text: 'FOOTER',
+        imageScale: 1.1,
+        imageWidthScale: 0.8,
+        imageHeightScale: 1.1,
+        imageOffsetX: -0.65,
+        image2Scale: 0.85,
+        image2WidthScale: 1.6,
+        image2HeightScale: 0.75,
+        image2OffsetX: 0.65,
+      );
+      final roundTrip = QrOutlineSlot.fromJson(topSlot.toJson());
+      expect(roundTrip, topSlot);
+      expect(roundTrip.imageConfig(0), isNot(roundTrip.imageConfig(1)));
+
+      final img1 = await QrSourceImage.decode(await syntheticPhoto(size: 100));
+      final img2 = await QrSourceImage.decode(await syntheticPhoto(size: 100));
+      final cfg = const QrDesignConfig(
+        frameStyle: QrFrameStyle.bubble,
+        outlineEnabled: true,
+        outlinePlacement: OutlinePlacement.both,
+        outlineAbove: topSlot,
+        outlineBeneath: botSlot,
+      );
+      final m = QrMatrixService.encode(data, QrEcc.medium);
+      final renderer = QrArtRenderer(
+        config: cfg,
+        matrix: m,
+        aboveImage: img1,
+        aboveImage2: img2,
+        beneathImage: img1,
+        beneathImage2: img2,
+      );
+      const bannerRect = ui.Rect.fromLTWH(20, 420, 560, 100);
+      final r1 = renderer.slotImageRectFor(topSlot.imageConfig(0), bannerRect, img1)!;
+      final r2 = renderer.slotImageRectFor(topSlot.imageConfig(1), bannerRect, img2)!;
+      expect(r1.center.dx, lessThan(r2.center.dx));
+      expect(r1.width, greaterThan(r2.width));
+      expect(r2.height, greaterThan(r1.height));
+
+      final svg = await QrExporter.buildSvg(
+        config: cfg,
+        matrix: m,
+        aboveImage: img1,
+        aboveImage2: img2,
+        beneathImage: img1,
+        beneathImage2: img2,
+        size: 600,
+      );
+      expect(svg, contains('aboveImg0Clip'));
+      expect(svg, contains('aboveImg1Clip'));
+      expect(svg, contains('beneathImg0Clip'));
+      expect(svg, contains('beneathImg1Clip'));
+
+      final png = await QrExporter.renderPng(
+        config: cfg,
+        matrix: m,
+        aboveImage: img1,
+        aboveImage2: img2,
+        beneathImage: img1,
+        beneathImage2: img2,
+        size: 600,
+      );
+      expect(await decodeQrPng(png), data);
+      img1.dispose();
+      img2.dispose();
+    });
+
     test('gatedForFreeTier strips Others, rawBytes, Pro frames, and custom Outline studio while keeping basic UPI/Wi-Fi label', () {
       final proOnly = QrDesignConfig(
         content: QrContent(

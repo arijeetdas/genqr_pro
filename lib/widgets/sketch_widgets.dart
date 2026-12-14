@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../config/app_brand.dart';
+import '../engine/image_sampler.dart';
 import '../engine/platform/url_opener.dart';
 import '../models/qr_design_config.dart';
 import '../theme/sketch_theme.dart';
@@ -1968,4 +1969,397 @@ class CheckerboardPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(CheckerboardPainter oldDelegate) => false;
+}
+
+/// Opens a non-dismissible Sketch dialog letting the user crop [imageBytes]
+/// before confirming with **Use** (`null` if **Cancel** is tapped).
+Future<Uint8List?> showSketchCropDialog(
+  BuildContext context,
+  Uint8List imageBytes, {
+  String title = 'Crop outline image',
+  double? initialAspectRatio,
+}) {
+  return showSketchDialog<Uint8List>(
+    context,
+    barrierDismissible: false,
+    (ctx) => _SketchCropDialog(
+      imageBytes: imageBytes,
+      title: title,
+      initialAspectRatio: initialAspectRatio,
+    ),
+  );
+}
+
+enum _CropDragTarget { none, move, tl, tr, br, bl }
+
+enum _CropAspectPreset {
+  free('Free', null),
+  square('1:1', 1.0),
+  card43('4:3', 4 / 3),
+  banner31('3:1', 3.0);
+
+  const _CropAspectPreset(this.label, this.ratio);
+  final String label;
+  final double? ratio;
+}
+
+class _SketchCropDialog extends StatefulWidget {
+  const _SketchCropDialog({
+    required this.imageBytes,
+    required this.title,
+    this.initialAspectRatio,
+  });
+
+  final Uint8List imageBytes;
+  final String title;
+  final double? initialAspectRatio;
+
+  @override
+  State<_SketchCropDialog> createState() => _SketchCropDialogState();
+}
+
+class _SketchCropDialogState extends State<_SketchCropDialog> {
+  QrSourceImage? _decoded;
+  String? _error;
+  bool _cropping = false;
+  Rect _crop = const Rect.fromLTWH(0, 0, 1, 1);
+  _CropAspectPreset _preset = _CropAspectPreset.free;
+  _CropDragTarget _dragTarget = _CropDragTarget.none;
+  Offset? _lastNorm;
+
+  static const double _minSpan = 0.14;
+
+  @override
+  void initState() {
+    super.initState();
+    _decode();
+  }
+
+  Future<void> _decode() async {
+    try {
+      final img = await QrSourceImage.decode(widget.imageBytes, maxDimension: 1600);
+      if (!mounted) {
+        img.dispose();
+        return;
+      }
+      setState(() {
+        _decoded = img;
+        if (widget.initialAspectRatio != null) {
+          _applyAspect(widget.initialAspectRatio!);
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not load image ($e)');
+    }
+  }
+
+  void _applyAspect(double targetImgAspect) {
+    final img = _decoded;
+    if (img == null) return;
+    final srcAspect = img.width / math.max(1, img.height);
+    double wNorm;
+    double hNorm;
+    if (srcAspect >= targetImgAspect) {
+      hNorm = 0.88;
+      wNorm = (hNorm * targetImgAspect / srcAspect).clamp(_minSpan, 1.0);
+    } else {
+      wNorm = 0.88;
+      hNorm = (wNorm * srcAspect / targetImgAspect).clamp(_minSpan, 1.0);
+    }
+    _crop = Rect.fromCenter(center: const Offset(0.5, 0.5), width: wNorm, height: hNorm);
+  }
+
+  void _selectPreset(_CropAspectPreset preset) {
+    setState(() {
+      _preset = preset;
+      if (preset.ratio == null) {
+        _crop = const Rect.fromLTWH(0, 0, 1, 1);
+      } else {
+        _applyAspect(preset.ratio!);
+      }
+    });
+  }
+
+  void _onPanStart(DragStartDetails d, Size viewSize) {
+    final p = Offset(
+      (d.localPosition.dx / viewSize.width).clamp(0.0, 1.0),
+      (d.localPosition.dy / viewSize.height).clamp(0.0, 1.0),
+    );
+    _lastNorm = p;
+    final tolX = 24 / math.max(1, viewSize.width);
+    final tolY = 24 / math.max(1, viewSize.height);
+    bool near(Offset a, Offset b) => (a.dx - b.dx).abs() <= tolX && (a.dy - b.dy).abs() <= tolY;
+
+    if (near(p, _crop.topLeft)) {
+      _dragTarget = _CropDragTarget.tl;
+    } else if (near(p, _crop.topRight)) {
+      _dragTarget = _CropDragTarget.tr;
+    } else if (near(p, _crop.bottomRight)) {
+      _dragTarget = _CropDragTarget.br;
+    } else if (near(p, _crop.bottomLeft)) {
+      _dragTarget = _CropDragTarget.bl;
+    } else if (_crop.contains(p)) {
+      _dragTarget = _CropDragTarget.move;
+    } else {
+      _dragTarget = _CropDragTarget.none;
+    }
+  }
+
+  void _onPanUpdate(DragUpdateDetails d, Size viewSize) {
+    final p = Offset(
+      (d.localPosition.dx / viewSize.width).clamp(0.0, 1.0),
+      (d.localPosition.dy / viewSize.height).clamp(0.0, 1.0),
+    );
+    final prev = _lastNorm ?? p;
+    final dx = p.dx - prev.dx;
+    final dy = p.dy - prev.dy;
+    _lastNorm = p;
+
+    setState(() {
+      var l = _crop.left;
+      var t = _crop.top;
+      var r = _crop.right;
+      var b = _crop.bottom;
+      switch (_dragTarget) {
+        case _CropDragTarget.move:
+          final w = _crop.width;
+          final h = _crop.height;
+          l = (l + dx).clamp(0.0, 1.0 - w);
+          t = (t + dy).clamp(0.0, 1.0 - h);
+          r = l + w;
+          b = t + h;
+        case _CropDragTarget.tl:
+          l = p.dx.clamp(0.0, r - _minSpan);
+          t = p.dy.clamp(0.0, b - _minSpan);
+          _preset = _CropAspectPreset.free;
+        case _CropDragTarget.tr:
+          r = p.dx.clamp(l + _minSpan, 1.0);
+          t = p.dy.clamp(0.0, b - _minSpan);
+          _preset = _CropAspectPreset.free;
+        case _CropDragTarget.br:
+          r = p.dx.clamp(l + _minSpan, 1.0);
+          b = p.dy.clamp(t + _minSpan, 1.0);
+          _preset = _CropAspectPreset.free;
+        case _CropDragTarget.bl:
+          l = p.dx.clamp(0.0, r - _minSpan);
+          b = p.dy.clamp(t + _minSpan, 1.0);
+          _preset = _CropAspectPreset.free;
+        case _CropDragTarget.none:
+          break;
+      }
+      _crop = Rect.fromLTRB(l, t, r, b);
+    });
+  }
+
+  Future<void> _confirmCrop() async {
+    final img = _decoded;
+    if (img == null || _cropping) return;
+    setState(() => _cropping = true);
+    try {
+      final croppedBytes = await img.cropToPngBytes(_crop);
+      if (mounted) Navigator.of(context).pop(croppedBytes);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _cropping = false;
+        _error = 'Crop failed ($e)';
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _decoded?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context).textTheme;
+    final img = _decoded;
+    final cropW = img == null ? 0 : math.max(1, (_crop.width * img.width).round());
+    final cropH = img == null ? 0 : math.max(1, (_crop.height * img.height).round());
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.crop, size: 22, color: SketchColors.ink),
+            const SizedBox(width: 10),
+            Expanded(child: Text(widget.title, style: theme.titleLarge)),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Drag the corners to crop or drag inside to reposition, then tap Use.',
+          style: theme.bodySmall!.copyWith(color: SketchColors.inkSoft),
+        ),
+        const SizedBox(height: 12),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Text(_error!, style: theme.bodyMedium!.copyWith(color: SketchColors.coral)),
+          )
+        else if (img == null)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 48),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else ...[
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 380, maxHeight: 270),
+              child: AspectRatio(
+                aspectRatio: img.width / math.max(1, img.height),
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final viewSize = box.biggest;
+                    return Container(
+                      key: const ValueKey('sketch_crop_canvas'),
+                      decoration: sketchBox(color: Colors.white, shadow: const Offset(3, 3), radius: 4),
+                      clipBehavior: Clip.antiAlias,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onPanStart: (d) => _onPanStart(d, viewSize),
+                        onPanUpdate: (d) => _onPanUpdate(d, viewSize),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            const CustomPaint(painter: CheckerboardPainter()),
+                            RawImage(image: img.image, fit: BoxFit.fill),
+                            CustomPaint(painter: _SketchCropOverlayPainter(crop: _crop)),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: SketchChoiceChips<_CropAspectPreset>(
+                  options: _CropAspectPreset.values,
+                  selected: _preset,
+                  labelOf: (p) => p.label,
+                  onSelected: _selectPreset,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Text(
+                '$cropW × $cropH px',
+                style: SketchFonts.monoStyle.copyWith(fontSize: 11.5, color: SketchColors.inkSoft),
+              ),
+              const Spacer(),
+              SketchButton(
+                label: 'Reset',
+                icon: Icons.restart_alt,
+                compact: true,
+                color: Colors.white,
+                onPressed: _cropping ? null : () => _selectPreset(_CropAspectPreset.free),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 14),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            SketchButton(
+              label: 'Cancel',
+              color: Colors.white,
+              compact: true,
+              onPressed: _cropping ? null : () => Navigator.of(context).pop(null),
+            ),
+            const SizedBox(width: 10),
+            SketchButton(
+              label: 'Use',
+              icon: Icons.check,
+              color: SketchColors.yellow,
+              compact: true,
+              busy: _cropping,
+              onPressed: img == null || _cropping ? null : _confirmCrop,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _SketchCropOverlayPainter extends CustomPainter {
+  const _SketchCropOverlayPainter({required this.crop});
+  final Rect crop;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = Rect.fromLTWH(
+      crop.left * size.width,
+      crop.top * size.height,
+      crop.width * size.width,
+      crop.height * size.height,
+    );
+
+    final mask = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(Offset.zero & size)
+      ..addRect(r);
+    canvas.drawPath(mask, Paint()..color = const Color(0x78000000));
+
+    // Rule-of-thirds guides
+    final guide = Paint()
+      ..color = Colors.white.withValues(alpha: 0.45)
+      ..strokeWidth = 1.0;
+    for (var i = 1; i <= 2; i++) {
+      final gx = r.left + r.width * (i / 3);
+      final gy = r.top + r.height * (i / 3);
+      canvas.drawLine(Offset(gx, r.top), Offset(gx, r.bottom), guide);
+      canvas.drawLine(Offset(r.left, gy), Offset(r.right, gy), guide);
+    }
+
+    // Crisp sketch border + yellow highlight + 4 corner handles
+    canvas.drawRect(
+      r,
+      Paint()
+        ..color = SketchColors.yellow
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4,
+    );
+    canvas.drawRect(
+      r.inflate(1.2),
+      Paint()
+        ..color = SketchColors.ink
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4,
+    );
+
+    const handleSize = 11.0;
+    for (final c in [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft]) {
+      final box = Rect.fromCenter(center: c, width: handleSize, height: handleSize);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(box, const Radius.circular(2)),
+        Paint()..color = SketchColors.yellow,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(box, const Radius.circular(2)),
+        Paint()
+          ..color = SketchColors.ink
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.8,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SketchCropOverlayPainter old) => old.crop != crop;
 }

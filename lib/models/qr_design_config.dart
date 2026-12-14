@@ -677,8 +677,76 @@ class QrFill {
 // Outline banner slot (Above / Beneath QR)
 // ---------------------------------------------------------------------------
 
+/// Per-image transform parameters for an outline banner slot (above or beneath).
+@immutable
+class QrOutlineBannerImage {
+  const QrOutlineBannerImage({
+    this.scale = 1.0,
+    this.widthScale = 1.0,
+    this.heightScale = 1.0,
+    this.offsetX = -0.70,
+    this.offsetY = 0.0,
+  });
+
+  final double scale;
+  final double widthScale;
+  final double heightScale;
+  final double offsetX;
+  final double offsetY;
+
+  QrOutlineBannerImage copyWith({
+    double? scale,
+    double? widthScale,
+    double? heightScale,
+    double? offsetX,
+    double? offsetY,
+  }) {
+    return QrOutlineBannerImage(
+      scale: (scale ?? this.scale).clamp(0.4, 1.8),
+      widthScale: (widthScale ?? this.widthScale).clamp(0.3, 2.5),
+      heightScale: (heightScale ?? this.heightScale).clamp(0.3, 1.6),
+      offsetX: (offsetX ?? this.offsetX).clamp(-1.0, 1.0),
+      offsetY: (offsetY ?? this.offsetY).clamp(-1.0, 1.0),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'scale': scale,
+    'widthScale': widthScale,
+    'heightScale': heightScale,
+    'offsetX': offsetX,
+    'offsetY': offsetY,
+  };
+
+  factory QrOutlineBannerImage.fromJson(
+    Map<String, dynamic> json, {
+    double defaultOffsetX = -0.70,
+  }) =>
+      QrOutlineBannerImage(
+        scale: ((json['scale'] as num?) ?? 1.0).toDouble().clamp(0.4, 1.8),
+        widthScale: ((json['widthScale'] as num?) ?? 1.0).toDouble().clamp(0.3, 2.5),
+        heightScale: ((json['heightScale'] as num?) ?? 1.0).toDouble().clamp(0.3, 1.6),
+        offsetX: ((json['offsetX'] as num?) ?? defaultOffsetX).toDouble().clamp(-1.0, 1.0),
+        offsetY: ((json['offsetY'] as num?) ?? 0.0).toDouble().clamp(-1.0, 1.0),
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is QrOutlineBannerImage &&
+      other.scale == scale &&
+      other.widthScale == widthScale &&
+      other.heightScale == heightScale &&
+      other.offsetX == offsetX &&
+      other.offsetY == offsetY;
+
+  @override
+  int get hashCode => Object.hash(scale, widthScale, heightScale, offsetX, offsetY);
+}
+
 @immutable
 class QrOutlineSlot {
+  static const int maxBannerImages = 2;
+
   const QrOutlineSlot({
     this.text = 'SCAN ME',
     this.align = OutlineAlign.center,
@@ -690,8 +758,15 @@ class QrOutlineSlot {
     this.textOffsetX = 0.0,
     this.textOffsetY = 0.0,
     this.imageScale = 1.0,
+    this.imageWidthScale = 1.0,
+    this.imageHeightScale = 1.0,
     this.imageOffsetX = -0.70,
     this.imageOffsetY = 0.0,
+    this.image2Scale = 1.0,
+    this.image2WidthScale = 1.0,
+    this.image2HeightScale = 1.0,
+    this.image2OffsetX = 0.70,
+    this.image2OffsetY = 0.0,
   });
 
   final String text;
@@ -704,8 +779,55 @@ class QrOutlineSlot {
   final double textOffsetX;
   final double textOffsetY;
   final double imageScale;
+  final double imageWidthScale;
+  final double imageHeightScale;
   final double imageOffsetX;
   final double imageOffsetY;
+  final double image2Scale;
+  final double image2WidthScale;
+  final double image2HeightScale;
+  final double image2OffsetX;
+  final double image2OffsetY;
+
+  /// Returns transform parameters for banner image [index] (`0` or `1`).
+  QrOutlineBannerImage imageConfig(int index) {
+    assert(index == 0 || index == 1);
+    return index == 0
+        ? QrOutlineBannerImage(
+            scale: imageScale,
+            widthScale: imageWidthScale,
+            heightScale: imageHeightScale,
+            offsetX: imageOffsetX,
+            offsetY: imageOffsetY,
+          )
+        : QrOutlineBannerImage(
+            scale: image2Scale,
+            widthScale: image2WidthScale,
+            heightScale: image2HeightScale,
+            offsetX: image2OffsetX,
+            offsetY: image2OffsetY,
+          );
+  }
+
+  /// Returns a copy with banner image [index] (`0` or `1`) updated to [cfg].
+  QrOutlineSlot withImageConfig(int index, QrOutlineBannerImage cfg) {
+    assert(index == 0 || index == 1);
+    return index == 0
+        ? copyWith(
+            imageScale: cfg.scale,
+            imageWidthScale: cfg.widthScale,
+            imageHeightScale: cfg.heightScale,
+            imageOffsetX: cfg.offsetX,
+            imageOffsetY: cfg.offsetY,
+          )
+        : copyWith(
+            image2Scale: cfg.scale,
+            image2WidthScale: cfg.widthScale,
+            image2HeightScale: cfg.heightScale,
+            image2OffsetX: cfg.offsetX,
+            image2OffsetY: cfg.offsetY,
+          );
+  }
 
   QrOutlineSlot copyWith({
     String? text,
@@ -718,8 +840,15 @@ class QrOutlineSlot {
     double? textOffsetX,
     double? textOffsetY,
     double? imageScale,
+    double? imageWidthScale,
+    double? imageHeightScale,
     double? imageOffsetX,
     double? imageOffsetY,
+    double? image2Scale,
+    double? image2WidthScale,
+    double? image2HeightScale,
+    double? image2OffsetX,
+    double? image2OffsetY,
   }) {
     return QrOutlineSlot(
       text: text ?? this.text,
@@ -732,8 +861,15 @@ class QrOutlineSlot {
       textOffsetX: (textOffsetX ?? this.textOffsetX).clamp(-1.0, 1.0),
       textOffsetY: (textOffsetY ?? this.textOffsetY).clamp(-1.0, 1.0),
       imageScale: (imageScale ?? this.imageScale).clamp(0.4, 1.8),
+      imageWidthScale: (imageWidthScale ?? this.imageWidthScale).clamp(0.3, 2.5),
+      imageHeightScale: (imageHeightScale ?? this.imageHeightScale).clamp(0.3, 1.6),
       imageOffsetX: (imageOffsetX ?? this.imageOffsetX).clamp(-1.0, 1.0),
       imageOffsetY: (imageOffsetY ?? this.imageOffsetY).clamp(-1.0, 1.0),
+      image2Scale: (image2Scale ?? this.image2Scale).clamp(0.4, 1.8),
+      image2WidthScale: (image2WidthScale ?? this.image2WidthScale).clamp(0.3, 2.5),
+      image2HeightScale: (image2HeightScale ?? this.image2HeightScale).clamp(0.3, 1.6),
+      image2OffsetX: (image2OffsetX ?? this.image2OffsetX).clamp(-1.0, 1.0),
+      image2OffsetY: (image2OffsetY ?? this.image2OffsetY).clamp(-1.0, 1.0),
     );
   }
 
@@ -748,8 +884,15 @@ class QrOutlineSlot {
     'textOffsetX': textOffsetX,
     'textOffsetY': textOffsetY,
     'imageScale': imageScale,
+    'imageWidthScale': imageWidthScale,
+    'imageHeightScale': imageHeightScale,
     'imageOffsetX': imageOffsetX,
     'imageOffsetY': imageOffsetY,
+    'image2Scale': image2Scale,
+    'image2WidthScale': image2WidthScale,
+    'image2HeightScale': image2HeightScale,
+    'image2OffsetX': image2OffsetX,
+    'image2OffsetY': image2OffsetY,
   };
 
   factory QrOutlineSlot.fromJson(Map<String, dynamic> json) => QrOutlineSlot(
@@ -768,8 +911,15 @@ class QrOutlineSlot {
     textOffsetX: ((json['textOffsetX'] as num?) ?? 0.0).toDouble(),
     textOffsetY: ((json['textOffsetY'] as num?) ?? 0.0).toDouble(),
     imageScale: ((json['imageScale'] as num?) ?? 1.0).toDouble(),
+    imageWidthScale: ((json['imageWidthScale'] as num?) ?? 1.0).toDouble(),
+    imageHeightScale: ((json['imageHeightScale'] as num?) ?? 1.0).toDouble(),
     imageOffsetX: ((json['imageOffsetX'] as num?) ?? -0.70).toDouble(),
     imageOffsetY: ((json['imageOffsetY'] as num?) ?? 0.0).toDouble(),
+    image2Scale: ((json['image2Scale'] as num?) ?? 1.0).toDouble(),
+    image2WidthScale: ((json['image2WidthScale'] as num?) ?? 1.0).toDouble(),
+    image2HeightScale: ((json['image2HeightScale'] as num?) ?? 1.0).toDouble(),
+    image2OffsetX: ((json['image2OffsetX'] as num?) ?? 0.70).toDouble(),
+    image2OffsetY: ((json['image2OffsetY'] as num?) ?? 0.0).toDouble(),
   );
 
   @override
@@ -785,8 +935,15 @@ class QrOutlineSlot {
       other.textOffsetX == textOffsetX &&
       other.textOffsetY == textOffsetY &&
       other.imageScale == imageScale &&
+      other.imageWidthScale == imageWidthScale &&
+      other.imageHeightScale == imageHeightScale &&
       other.imageOffsetX == imageOffsetX &&
-      other.imageOffsetY == imageOffsetY;
+      other.imageOffsetY == imageOffsetY &&
+      other.image2Scale == image2Scale &&
+      other.image2WidthScale == image2WidthScale &&
+      other.image2HeightScale == image2HeightScale &&
+      other.image2OffsetX == image2OffsetX &&
+      other.image2OffsetY == image2OffsetY;
 
   @override
   int get hashCode => Object.hash(
@@ -799,9 +956,8 @@ class QrOutlineSlot {
     textScale,
     textOffsetX,
     textOffsetY,
-    imageScale,
-    imageOffsetX,
-    imageOffsetY,
+    imageConfig(0),
+    imageConfig(1),
   );
 }
 
@@ -1634,9 +1790,21 @@ class QrStudioController extends ChangeNotifier {
   QrSourceImage? get aboveImage => _aboveImage;
   bool get hasAboveImage => _aboveImage != null;
 
+  QrSourceImage? _aboveImage2;
+  QrSourceImage? get aboveImage2 => _aboveImage2;
+  bool get hasAboveImage2 => _aboveImage2 != null;
+
+  List<QrSourceImage?> get aboveImages => [_aboveImage, _aboveImage2];
+
   QrSourceImage? _beneathImage;
   QrSourceImage? get beneathImage => _beneathImage;
   bool get hasBeneathImage => _beneathImage != null;
+
+  QrSourceImage? _beneathImage2;
+  QrSourceImage? get beneathImage2 => _beneathImage2;
+  bool get hasBeneathImage2 => _beneathImage2 != null;
+
+  List<QrSourceImage?> get beneathImages => [_beneathImage, _beneathImage2];
 
   QrMatrix? _matrix;
   QrMatrix? get matrix => _matrix;
@@ -1719,8 +1887,12 @@ class QrStudioController extends ChangeNotifier {
     _outlineImage = null;
     _aboveImage?.dispose();
     _aboveImage = null;
+    _aboveImage2?.dispose();
+    _aboveImage2 = null;
     _beneathImage?.dispose();
     _beneathImage = null;
+    _beneathImage2?.dispose();
+    _beneathImage2 = null;
   }
 
   void setBusy(bool value) {
@@ -1797,29 +1969,69 @@ class QrStudioController extends ChangeNotifier {
     }
   }
 
-  Future<void> setAboveImageBytes(Uint8List bytes) async {
+  Future<void> setAboveImageBytes(Uint8List bytes) => setAboveSlotImageBytes(0, bytes);
+
+  Future<void> setAboveImage2Bytes(Uint8List bytes) => setAboveSlotImageBytes(1, bytes);
+
+  Future<void> setAboveSlotImageBytes(int index, Uint8List bytes) async {
+    assert(index == 0 || index == 1);
     final decoded = await QrSourceImage.decode(bytes);
-    _aboveImage?.dispose();
-    _aboveImage = decoded;
+    if (index == 0) {
+      _aboveImage?.dispose();
+      _aboveImage = decoded;
+    } else {
+      _aboveImage2?.dispose();
+      _aboveImage2 = decoded;
+    }
     notifyListeners();
   }
 
-  void clearAboveImage() {
-    _aboveImage?.dispose();
-    _aboveImage = null;
+  void clearAboveImage() => clearAboveSlotImage(0);
+
+  void clearAboveImage2() => clearAboveSlotImage(1);
+
+  void clearAboveSlotImage(int index) {
+    assert(index == 0 || index == 1);
+    if (index == 0) {
+      _aboveImage?.dispose();
+      _aboveImage = null;
+    } else {
+      _aboveImage2?.dispose();
+      _aboveImage2 = null;
+    }
     notifyListeners();
   }
 
-  Future<void> setBeneathImageBytes(Uint8List bytes) async {
+  Future<void> setBeneathImageBytes(Uint8List bytes) => setBeneathSlotImageBytes(0, bytes);
+
+  Future<void> setBeneathImage2Bytes(Uint8List bytes) => setBeneathSlotImageBytes(1, bytes);
+
+  Future<void> setBeneathSlotImageBytes(int index, Uint8List bytes) async {
+    assert(index == 0 || index == 1);
     final decoded = await QrSourceImage.decode(bytes);
-    _beneathImage?.dispose();
-    _beneathImage = decoded;
+    if (index == 0) {
+      _beneathImage?.dispose();
+      _beneathImage = decoded;
+    } else {
+      _beneathImage2?.dispose();
+      _beneathImage2 = decoded;
+    }
     notifyListeners();
   }
 
-  void clearBeneathImage() {
-    _beneathImage?.dispose();
-    _beneathImage = null;
+  void clearBeneathImage() => clearBeneathSlotImage(0);
+
+  void clearBeneathImage2() => clearBeneathSlotImage(1);
+
+  void clearBeneathSlotImage(int index) {
+    assert(index == 0 || index == 1);
+    if (index == 0) {
+      _beneathImage?.dispose();
+      _beneathImage = null;
+    } else {
+      _beneathImage2?.dispose();
+      _beneathImage2 = null;
+    }
     notifyListeners();
   }
 

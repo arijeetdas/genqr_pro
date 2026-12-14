@@ -63,7 +63,9 @@ abstract final class QrScanVerifier {
     QrSourceImage? bgImage,
     QrSourceImage? outlineImage,
     QrSourceImage? aboveImage,
+    QrSourceImage? aboveImage2,
     QrSourceImage? beneathImage,
+    QrSourceImage? beneathImage2,
     int probeSize = 384,
   }) async {
     final hasRaw = config.content.hasRawBytes;
@@ -115,7 +117,9 @@ abstract final class QrScanVerifier {
       bgImage: bgImage,
       outlineImage: outlineImage,
       aboveImage: aboveImage,
+      aboveImage2: aboveImage2,
       beneathImage: beneathImage,
+      beneathImage2: beneathImage2,
     );
     final height = renderer.exportHeight(width);
 
@@ -187,7 +191,9 @@ abstract final class QrScanVerifier {
     QrSourceImage? bgImage,
     QrSourceImage? outlineImage,
     QrSourceImage? aboveImage,
+    QrSourceImage? aboveImage2,
     QrSourceImage? beneathImage,
+    QrSourceImage? beneathImage2,
   }) async {
     final hasFg = image != null && config.imageMode != ImageMode.none;
     final hasBg = bgImage != null && config.backgroundMode == BackgroundMode.image;
@@ -283,7 +289,9 @@ abstract final class QrScanVerifier {
       bgImage: bgImage,
       outlineImage: outlineImage,
       aboveImage: aboveImage,
+      aboveImage2: aboveImage2,
       beneathImage: beneathImage,
+      beneathImage2: beneathImage2,
     );
     if (initial.matched) {
       return ScanOptimizeResult(config: config, verification: initial, changes: const []);
